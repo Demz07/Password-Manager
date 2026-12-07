@@ -148,3 +148,7 @@ Latest direction removes the opening hinge/perspective animation completely. Onl
 Reserve a taller safe (up to 660px on desktop/phones, 600px on tablets), with viewport-relative caps so short screens do not acquire unnecessary empty height. Capture the form card's height alongside the safe bounds before clearing transient feedback; hold both during exit so hiding status text cannot resize/recenter the visible form card. Child animations/transitions are disabled only during the safe's exit. No secret snapshot or clone is introduced. Continue to clear password values before presentation, keep outgoing controls inert/aria-hidden and cancel immediately on lock, keyboard, resize or reduced motion.
 
 New regression checks sample start/mid/end matrices and layout bounds: uniform scaling, zero rotation/perspective, fixed panel/form dimensions, unchanged center, taller desktop safe and no return animation.
+
+## Unlock zoom-in on both layers
+
+Latest refinement reverses the safe panel's exit scaling: 1→1.06 over the existing 600ms fade, centered and uniform, without rotation/perspective or layout resizing. The incoming manager keeps its .94→1 zoom-in. Preserve the taller responsive safe, fixed panel/form geometry, immediate password clearing, inert outgoing controls and cancellation/reduced-motion behavior. This supersedes the preceding zoom-out direction only.
