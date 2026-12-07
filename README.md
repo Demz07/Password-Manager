@@ -126,3 +126,17 @@ On desktop, Privacy & security uses expanding numbered cards adapted from dovatg
 The header's lock-status badge is the lock/unlock shortcut (there is no separate Lock vault button): **Locked** focuses the master-password field, while **Unlocked** locks immediately. It does not bypass password authentication.
 
 The safe is centered in the available page space, with a compact two-column tablet layout and a smaller stacked phone layout. Small/short screens scroll without clipping controls; touch targets remain at least 44px. The taller safe-door panel only zooms in uniformly and fades during unlock, while the manager zooms in. There is no door rotation or perspective; its layout dimensions stay fixed during the exit. Rotating or resizing the screen cancels temporary animation positioning cleanly.
+
+## Import one password or a list
+
+Unlock/create the vault, then choose **Import passwords** in the sidebar. Paste data or choose a local file (maximum **2 MiB**):
+
+- **CSV:** headers `site,username,password,url,notes`. Only `site` and `password` are required. Browser export aliases `name`/`title`, `note`, and common `login_*` fields are supported. Quote fields containing commas, quotes or newlines.
+- **JSON:** one object or an array of objects, e.g. `{"site":"Example","username":"me","password":"your-password"}`. `url` and `notes` are optional.
+- **Password list:** one password per line, including just one password. Temporary site names are assigned; edit them after import. Password spaces are preserved.
+
+Choose **Preview import**, review the masked list/count, then **Import & encrypt**. Existing entries are never replaced. Exact duplicates (same site, username, password, URL and notes) are skipped by default. The whole input must validate, the vault must stay within 2,000 entries and its encrypted size limit, and saving is transactional: a rejected import or failed write does not partially add entries. Changing the source/format requires another preview.
+
+**CSV/JSON/text exports are plaintext.** Pasted data is visible in the import field while the dialog is open. The preview masks passwords, but unlocked/typed data remains inspectable. No import is uploaded or written to storage unencrypted. Closing or locking clears staging references/fields, but JavaScript cannot guarantee memory erasure; delete the original export yourself when finished. **Restore encrypted backup** remains separate and uses the existing encrypted-backup workflow.
+
+Pointer-opened modals share a restrained entrance and brief close transition on browsers with discrete-transition support. Older browsers close immediately. Keyboard/reduced-motion actions and security-triggered closes stay immediate; locking never retains a private screenshot for animation.

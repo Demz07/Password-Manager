@@ -7,9 +7,9 @@
   "scripts": {
     "dev": "node scripts/serve.js",
     "build": "node scripts/build.js",
-    "test": "node --test tests/crypto.test.js",
+    "test": "node --test tests/crypto.test.js tests/password-import.test.js",
     "test:e2e": "playwright test",
-    "check": "node --check app.js && node --check intro.js && node --check crypto.js && npm test"
+    "check": "node --check app.js && node --check intro.js && node --check password-import.js && node --check crypto.js && npm test"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

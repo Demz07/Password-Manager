@@ -5,7 +5,7 @@ import { extname, resolve, sep } from 'node:path';
 
 const root = resolve(process.env.SERVE_DIST ? 'dist' : '.');
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
-const allowed = /^(index\.html|app\.js|intro\.js|crypto\.js|styles\.css|assets\/fonts\/[\w.-]+)$/;
+const allowed = /^(index\.html|app\.js|intro\.js|password-import\.js|crypto\.js|styles\.css|assets\/fonts\/[\w.-]+)$/;
 http.createServer(async (request, response) => {
   try {
     let pathname = decodeURIComponent(new URL(request.url, 'http://preview.local').pathname).replace(/^\//, '');
