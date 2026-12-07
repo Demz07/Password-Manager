@@ -215,40 +215,54 @@
     <form id="entryForm" method="dialog" novalidate>
       <h2 id="entryDialogTitle">Add entry</h2>
       <input type="hidden" id="entryId">
-      <label class="field">
-        <span>Site or app name</span>
-        <input id="entrySite" maxlength="2000" type="text" required autocomplete="off" spellcheck="false" placeholder="Example: Example Bank">
-      </label>
-      <label class="field">
-        <span>Username or email</span>
-        <input id="entryUsername" maxlength="2000" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@example.com">
-      </label>
-      <div class="field">
-              <label for="entryPassword">Password</label>
-              <div class="field-row">
-                <input id="entryPassword" maxlength="2000" type="password" required autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">
-          <button id="entryRevealBtn" class="btn btn-ghost" type="button" aria-pressed="false">Show</button>
-          <button id="entryGenerateBtn" class="btn btn-ghost" type="button">Generate</button>
+      <ol class="entry-steps" aria-label="Entry progress">
+        <li aria-current="step"><span>1</span>Account</li>
+        <li><span>2</span>Password</li>
+        <li><span>3</span>Details</li>
+      </ol>
+      <p id="entryStepStatus" class="visually-hidden" role="status">Step 1 of 3: Account</p>
+      <section id="entryStep0" class="entry-step" aria-label="Account">
+        <label class="field">
+          <span>Site or app name</span>
+          <input id="entrySite" maxlength="2000" type="text" required autocomplete="off" spellcheck="false" placeholder="Example: Example Bank">
+        </label>
+        <label class="field">
+          <span>Username or email</span>
+          <input id="entryUsername" maxlength="2000" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@example.com">
+        </label>
+        <label class="field">
+          <span>Website URL <em>(optional)</em></span>
+          <input id="entryUrl" maxlength="2000" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com">
+        </label>
+      </section>
+      <section id="entryStep1" class="entry-step" aria-label="Password" hidden>
+        <div class="field">
+          <label for="entryPassword">Password</label>
+          <div class="field-row">
+            <input id="entryPassword" maxlength="2000" type="password" required autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+            <button id="entryRevealBtn" class="btn btn-ghost" type="button" aria-pressed="false">Show</button>
+            <button id="entryGenerateBtn" class="btn btn-ghost" type="button">Generate</button>
+          </div>
         </div>
-            </div>
-      <div class="meter" aria-hidden="true"><span id="entryMeterBar"></span></div>
-      <p id="entryMeterText" class="meter-text" role="status"></p>
-      <label class="field">
-        <span>Website URL <em>(optional)</em></span>
-        <input id="entryUrl" maxlength="2000" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com">
-      </label>
-      <label class="field">
-        <span>Notes <em>(optional)</em></span>
-        <textarea id="entryNotes" maxlength="10000" rows="3" placeholder="Security questions, recovery codes location…"></textarea>
-      </label>
-      <label class="check">
-        <input id="entryFavorite" type="checkbox">
-        <span>Mark as favorite</span>
-      </label>
+        <div class="meter" aria-hidden="true"><span id="entryMeterBar"></span></div>
+        <p id="entryMeterText" class="meter-text" role="status"></p>
+      </section>
+      <section id="entryStep2" class="entry-step" aria-label="Details" hidden>
+        <label class="field">
+          <span>Notes <em>(optional)</em></span>
+          <textarea id="entryNotes" maxlength="10000" rows="3" placeholder="Security questions, recovery codes location…"></textarea>
+        </label>
+        <label class="check">
+          <input id="entryFavorite" type="checkbox">
+          <span>Mark as favorite</span>
+        </label>
+      </section>
       <p id="entryError" class="form-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button class="btn btn-ghost" type="button" id="entryCancelBtn">Cancel</button>
-        <button class="btn btn-primary" type="submit" id="entrySaveBtn">Save entry</button>
+        <button class="btn btn-ghost" type="button" id="entryBackBtn" hidden>Back</button>
+        <button class="btn btn-primary" type="button" id="entryNextBtn">Continue</button>
+        <button class="btn btn-primary" type="submit" id="entrySaveBtn" hidden>Save entry</button>
       </div>
     </form>
   </dialog>
@@ -316,57 +330,68 @@
 
   <!-- ============ SETTINGS ============ -->
   <dialog id="settingsDialog" aria-labelledby="settingsTitle">
-    <h2 id="settingsTitle">Vault settings</h2>
+    <div class="settings-heading">
+      <h2 id="settingsTitle">Vault settings</h2>
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button id="settingsPreferencesTab" type="button" role="tab" aria-selected="true" aria-controls="settingsPreferences">Preferences</button>
+        <button id="settingsPasswordTab" type="button" role="tab" aria-selected="false" aria-controls="settingsPassword" tabindex="-1">Password</button>
+        <button id="settingsDangerTab" type="button" role="tab" aria-selected="false" aria-controls="settingsDanger" tabindex="-1">Danger zone</button>
+      </div>
+    </div>
     <form id="settingsForm" novalidate>
-      <label class="field">
-        <span>Auto-lock after inactivity</span>
-        <select id="settingAutolock">
-          <option value="30">30 seconds</option>
-          <option value="60">1 minute</option>
-          <option value="120" selected>2 minutes</option>
-          <option value="300">5 minutes</option>
-          <option value="600">10 minutes</option>
+      <section id="settingsPreferences" role="tabpanel" aria-labelledby="settingsPreferencesTab">
+        <label class="field">
+          <span>Auto-lock after inactivity</span>
+          <select id="settingAutolock">
+            <option value="30">30 seconds</option>
+            <option value="60">1 minute</option>
+            <option value="120" selected>2 minutes</option>
+            <option value="300">5 minutes</option>
+            <option value="600">10 minutes</option>
 
-        </select>
-      </label>
-      <label class="field">
-        <span>Clear clipboard after copying</span>
-        <select id="settingClipboard">
-          <option value="10">10 seconds</option>
-          <option value="30" selected>30 seconds</option>
-          <option value="60">1 minute</option>
-        </select>
-      </label>
-      <hr class="rule">
-      <h3>Change master password</h3>
-      <p class="form-note">Re-encrypts the vault with a new key. Your entries stay the same.</p>
-      <label class="field">
-        <span>Current master password</span>
-        <input id="changeCurrent" maxlength="1024" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
-      </label>
-      <label class="field">
-        <span>New master password</span>
-        <input id="changeNew" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" minlength="12" maxlength="1024">
-      </label>
-      <label class="field">
-        <span>Confirm new master password</span>
-        <input id="changeConfirm" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">
-      </label>
+          </select>
+        </label>
+        <label class="field">
+          <span>Clear clipboard after copying</span>
+          <select id="settingClipboard">
+            <option value="10">10 seconds</option>
+            <option value="30" selected>30 seconds</option>
+            <option value="60">1 minute</option>
+          </select>
+        </label>
+      </section>
+      <section id="settingsPassword" role="tabpanel" aria-labelledby="settingsPasswordTab" hidden>
+        <h3>Change master password</h3>
+        <p class="form-note">Re-encrypts the vault with a new key. Your entries stay the same.</p>
+        <label class="field">
+          <span>Current master password</span>
+          <input id="changeCurrent" maxlength="1024" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>New master password</span>
+          <input id="changeNew" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" minlength="12" maxlength="1024">
+        </label>
+        <label class="field">
+          <span>Confirm new master password</span>
+          <input id="changeConfirm" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+        </label>
+      </section>
+      <section id="settingsDanger" role="tabpanel" aria-labelledby="settingsDangerTab" hidden>
+        <h3>Danger zone</h3>
+        <p class="form-note">Deleting the vault permanently erases all entries on this device. There is no recovery. Export an encrypted backup first if you need one.</p>
+        <label class="field">
+          <span>Type DELETE to confirm</span>
+          <input id="deleteConfirm" type="text" autocomplete="off" spellcheck="false" placeholder="DELETE">
+        </label>
+        <button id="deleteVaultBtn" class="btn btn-danger" type="button" disabled>Delete vault permanently</button>
+      </section>
       <p id="settingsError" class="form-error" role="alert" hidden></p>
       <p id="settingsOk" class="form-ok" role="status" hidden></p>
       <div class="dialog-actions">
         <button class="btn btn-ghost" type="button" id="settingsCloseBtn">Close</button>
-        <button class="btn btn-primary" type="submit">Save settings</button>
+        <button class="btn btn-primary" id="settingsSaveBtn" type="submit">Save settings</button>
       </div>
     </form>
-    <hr class="rule">
-    <h3>Danger zone</h3>
-    <p class="form-note">Deleting the vault permanently erases all entries on this device. There is no recovery. Export an encrypted backup first if you need one.</p>
-    <label class="field">
-      <span>Type DELETE to confirm</span>
-      <input id="deleteConfirm" type="text" autocomplete="off" spellcheck="false" placeholder="DELETE">
-    </label>
-    <button id="deleteVaultBtn" class="btn btn-danger" type="button" disabled>Delete vault permanently</button>
   </dialog>
 
   <div id="creationFeedback" class="creation-feedback" aria-hidden="true" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 4 4L19 6"/></svg><span>Vault created</span></div>

@@ -142,3 +142,9 @@ Choose **Preview import**, review the masked list/count, then **Import & encrypt
 Pointer-opened modals share a restrained entrance and brief close transition on browsers with discrete-transition support. Older browsers close immediately. Keyboard/reduced-motion actions and security-triggered closes stay immediate; locking never retains a private screenshot for animation.
 
 Authentication fields reserve a separate area for the eye button so browser autofill decorations do not overlap it. Autofilled fields retain dark-theme contrast and floating labels. If you choose to save the master password in your browser's password manager, that separate browser feature manages the saved copy; this app neither stores nor deletes that browser-managed credential.
+
+### Organized settings and guided entry
+
+**Vault settings** has separate Preferences, Password, and Danger zone tabs instead of one long form. Arrow keys/Home/End navigate the tabs. Changing sections clears unfinished master-password fields and deletion confirmation. The compact layout removes scrollbar chrome while retaining scrolling if zoom, a keyboard, or a very small window needs it.
+
+**Add entry** and **Edit entry** guide you through Account → Password → Details. Continue validates the current step; Back keeps your draft. Nothing is saved until **Save entry** on the last step. Cancel/Escape or locking discards the draft. Passwords are masked again when you leave the Password step.
