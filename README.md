@@ -1,1 +1,126 @@
-# Password-Manager
+# Vault
+
+A browser-local password manager built for GitHub Pages. A draggable silver combination dial opens into a searchable credential drawer, framed like a physical safe. No backend, accounts, analytics, remote fonts, or runtime dependencies.
+
+**Important:** this is a custom, unaudited password manager. For critical credentials, prefer a mature, independently audited manager. No web app can make readable passwords invisible to DevTools **while unlocked**. Encryption protects saved data, not a device or browser that someone else controls.
+
+## Included
+
+- Create and unlock a vault with a master password of at least 12 characters.
+- Add, edit, delete, search, sort, and favorite logins; optional URLs and notes.
+- Generate random passwords, copy usernames/passwords, and temporarily reveal secrets.
+- Flag short/easily patterned and reused passwords (a heuristic, not a breach check).
+- Auto-lock after inactivity (2 minutes by default), immediately when the tab is hidden, and on navigation.
+- Export and restore **encrypted-only** JSON backups. Restores are validated and decrypted before replacing existing data.
+- Change the master password with a new salt and key.
+- Fail closed on damaged/unavailable storage; failed saves do not mutate the saved vault.
+- Serialize writes between tabs using Web Locks and invalidate stale unlocked sessions.
+- Responsive layout, visible keyboard focus, native modal dialogs, reduced-motion support, and locally hosted fonts.
+
+## Deploy to GitHub Pages
+
+1. Get these changes onto the repository's `main` branch (for example, by merging a pull request).
+2. In the repository, open **Settings → Pages**.
+3. Set **Source** to **GitHub Actions**.
+4. Open **Actions → Deploy Vault to GitHub Pages**. Choose **Run workflow**, select `main`, and run it when you are ready. Deployment is manual-only; merging does not publish the site.
+5. When deployment finishes, open the URL shown by the deployment job. For this repository, the default project URL is `https://demz07.github.io/Password-Manager/` unless you configure a custom domain.
+6. Enable/verify **Enforce HTTPS** in Pages settings. Confirm the browser shows HTTPS before creating a real vault.
+
+The deployment workflow runs tests and a dependency audit, then publishes **only the allowlisted `dist/` files**. There is no server to configure and no API key or password to put in GitHub secrets. All asset URLs are relative, so project subpaths and custom domains work.
+
+**This workspace has deployment configuration, not an already-published site.** Publishing still requires pushing/merging the changes and configuring Pages as above. If GitHub's `github-pages` environment restricts deployment branches, allow the intended release branch in that environment.
+
+### Origin isolation matters
+
+GitHub project pages under the same `username.github.io` share an origin and local storage. Host this vault on a **dedicated origin/custom domain**, with no unrelated or untrusted applications on that origin, for stronger isolation. Different project paths are not security boundaries. Protect the GitHub account with 2FA and review changes to deployed code.
+
+## How encryption works
+
+The app uses the browser's Web Crypto API:
+
+- PBKDF2-HMAC-SHA-256, **600,000 iterations**, with a random **16-byte salt**.
+- **AES-256-GCM**, fresh random **12-byte IV** on every save, 128-bit authentication tag.
+- The derived `CryptoKey` is non-exportable. After derivation, the app clears master-password fields and retains only the key while unlocked; there is no saved master password or separate verifier.
+- All entry fields and settings are encrypted together before being written to `localStorage` under `vault.v1`.
+- Backups contain the same encrypted envelope: version, salt, fixed algorithm parameters, IV, and ciphertext. Their size reveals approximate vault size.
+- Locking closes dialogs, clears sensitive controls and rendered entries, cancels reveal timers, and releases key/plaintext references. **JavaScript cannot guarantee physical memory erasure.**
+
+Inspecting saved local storage or a backup shows ciphertext, not readable logins. The page's JavaScript is public by design; security does not depend on obscuring the code. No production source maps are generated.
+
+See [SECURITY.md](SECURITY.md) for the threat model and hosting limitations.
+
+## Use and backups
+
+1. Choose a long, unique, randomly chosen master passphrase. There is **no password reset**.
+2. Add logins and use a different generated password for each site.
+3. Choose **Export encrypted backup** regularly. Keep the file somewhere safe, outside this repository.
+4. To restore, lock the vault, choose **Import an encrypted backup**, and enter that backup's master password. If a vault already exists, explicitly confirm replacement first. Cancel restore to return to the current vault.
+
+Data exists **only in this browser profile on this origin**. It is not stored in GitHub and is not synchronized. Clearing site data, a private-browsing session ending, a changed domain, or losing the device can lose it. Keep tested backups. Old backups remain protected by their old master password after you change it.
+
+Copying uses the Clipboard API and attempts to clear the clipboard after the configured delay or on lock. Browsers may deny clearing; clipboard history and other applications may retain copies. The timer can also overwrite something copied later. Clear sensitive clipboard contents manually when needed.
+
+## Local development
+
+Use Node.js 22+ and a current Chrome, Edge, Firefox, or Safari. Web Crypto, Web Locks, secure context, local storage, and native `dialog` support are required. Browser automation here runs against Chromium; other engines still need manual compatibility testing.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open `http://localhost:3000`. The preview binds to `0.0.0.0:3000` and accepts preview hosts. Secure APIs work on localhost or HTTPS; a plain HTTP LAN address may not work. Do not open `index.html` directly as a `file:` URL.
+
+```sh
+npm run check       # syntax + crypto/schema/generator unit tests
+npm run test:e2e    # real Chromium workflows, failure paths, mobile layout and axe checks
+npm audit          # development dependencies; no third-party JS ships to the browser
+npm run build      # allowlisted static output in dist/
+```
+
+The test-only Chromium package targets Linux. On another OS, set `CHROME_PATH` to an installed Chrome/Chromium executable when running the browser tests. Tests use **synthetic credentials only**, and traces/videos are disabled. Do not run diagnostics or take screenshots with real unlocked secrets.
+
+With the dev server running:
+
+```sh
+node scripts/audit.js
+```
+
+This runs a live Lighthouse Best Practices audit and writes its local report under ignored `.arena/review/`. Lighthouse is a quality check, **not proof of security**. Deployment headers must be checked on the actual published URL, not inferred from the development server.
+
+## Project files
+
+- `index.html`, `styles.css`: interface and enforced meta CSP.
+- `crypto.js`: encryption, schema validation, secure random generation.
+- `app.js`: vault lifecycle, transactional saves, and text-only rendering.
+- `assets/fonts/`: self-hosted Fraunces and DM Sans, with their OFL licenses.
+- `.github/workflows/`: pinned GitHub Actions checks and Pages deployment.
+- `tests/`: crypto unit tests and Playwright/axe browser tests.
+- `DESIGN.md`: visual plan and design review.
+
+### Interaction refinements
+
+Frequent entry actions stay visible; **More** contains less-used actions and supports Escape to return focus. Touch targets are at least 44px. Encryption operations show immediate loading feedback without artificial delays. Pointer-opened dialogs have a short entrance transition, while keyboard interactions, reduced-motion mode, and security cleanup remain immediate. The supplied UX/animation guidance and the intentionally omitted decorative effects are documented in `DESIGN.md`.
+
+### Silver safe theme
+
+The current interface uses black/gunmetal panels, machined-silver controls, and a cool blue status light, based on the supplied physical dial reference. Drag the dial or use its arrow/Home/End/Page keys; it is explicitly visual-only and never substitutes for authentication. Typing turns it through independently randomized clockwise/counterclockwise steps, ranging from small nudges to full spins that do not encode password contents.
+
+A user-gated title cover and a coordinated page transition run with motion enabled. After successful pointer-triggered authentication, the actual cleared safe page opens away while the password-manager page zooms in behind it. There is no separate unlock-door overlay. Keyboard-triggered unlocks skip the transition. The outgoing page is inert, hidden from assistive technology, and does not intercept pointers. The animation never delays decryption or blocks the manager controls. Locking cancels it immediately. Reduced motion skips both effects, including when the preference changes at runtime. Full privacy details remain available from **Privacy & security**.
+
+### Startup cover and knob interaction
+
+On each page load, a single silver Vault dial mark (matching the header) gently fades and settles into place once. A subtle ambient light drifts behind it on hover-capable desktops, with a soft glow following your cursor. The logo itself does not wobble, tilt or repel. The cover never enters automatically: tap/click to open, or use Enter/Space. Swipes, wheel gestures and Arrow Up do not open it. No progress line or readiness/security labels are displayed. Local font readiness is bounded; the underlying interface remains inert until entry completes. Reduced motion disables the entrance and background movement; touch gets a static background. Keyboard entry reveals immediately.
+
+Tap the knob (or focus it and press Enter/Space) to focus the current master-password field. Dragging and slider arrow-key controls still work separately. As you type, visual randomness drives a smoothly retargeted bidirectional dial rotation; reduced motion disables interpolation. No password characters are encoded in the artwork. Locking clears the field and cancels the decorative transition immediately. The cover, dial, and animations are presentation, **not authentication or additional security**.
+
+
+### Authentication details and security panel
+
+Master-password fields use floating labels and accessible eye-icon reveal controls. The strength indicator eases as you type; it is guidance, not a guarantee of password security. Creating a vault shows working feedback and a brief checkmark confirmation only after encrypted storage succeeds, without delaying entry. Locking cancels the decorative feedback immediately.
+
+The header shows lock/unlock and privacy shield icons at desktop and mobile sizes. Privacy & security opens an animated information-card dialog with the full encryption, memory, backup and audit limitations. Focus begins at the heading; Escape closes it and returns focus. Reduced motion disables decorative animations, and keyboard actions remain immediate.
+
+Privacy & security presents one topic per carousel card. Use the arrows, position dots, keyboard Left/Right/Home/End, or mobile horizontal swipes; there is no autoplay. All seven original explanations remain available, and reopening starts at the first card. The title logo stays still after its simple entrance; only the background glow responds to hover. Password eye controls are borderless with their keyboard focus ring preserved.
+
+The header's lock-status badge is the lock/unlock shortcut (there is no separate Lock vault button): **Locked** focuses the master-password field, while **Unlocked** locks immediately. It does not bypass password authentication.

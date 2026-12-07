@@ -1,0 +1,584 @@
+import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+
+async function enter(page) {
+  const button = page.locator('#introOpenBtn');
+  await expect(button).toBeEnabled();
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#introScreen')).toBeHidden();
+}
+
+const master = 'heron walnut orchard violet 529';
+const secret = 'Synthetic-only-secret!8472';
+async function create(page) {
+  await page.goto('./');
+  await enter(page);
+  await page.locator('#setupPassword').fill(master);
+  await page.locator('#setupConfirm').fill(master);
+  await page.locator('#setupSubmit').click();
+  await expect(page.locator('#vaultScreen')).toBeVisible();
+}
+async function add(page, site = 'Example account') {
+  await page.locator('#newEntryBtn').click();
+  await page.locator('#entrySite').fill(site);
+  await page.locator('#entryUsername').fill('synthetic@example.invalid');
+  await page.locator('#entryPassword').fill(secret);
+  await page.locator('#entryNotes').fill('Test note <script>window.pwned = true</script>');
+  await page.locator('#entrySaveBtn').click();
+  await expect(page.locator('#entryDialog')).not.toBeVisible();
+}
+async function unlock(page, password = master) {
+  await page.locator('#unlockPassword').fill(password);
+  await page.locator('#unlockSubmit').click();
+  await expect(page.locator('#vaultScreen')).toBeVisible();
+}
+async function raw(page) { return page.evaluate(() => localStorage.getItem('vault.v1')); }
+
+test('full workflow: create, encrypt, reveal, edit, search, rekey, reload, backup, restore, delete', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await create(page);
+  await add(page, '<img src=x onerror="window.pwned=true">');
+  expect(await raw(page)).not.toContain(secret);
+  expect(await raw(page)).not.toContain(master);
+  expect(await raw(page)).not.toContain('synthetic@example.invalid');
+  expect(await page.evaluate(() => window.pwned)).toBeUndefined();
+  await page.locator('[data-action="reveal"]').click();
+  await expect(page.locator('.entry code')).toHaveText(secret);
+  await page.locator('[data-action="reveal"]').click();
+  await expect(page.locator('.entry code')).not.toHaveText(secret);
+  await page.locator('[data-action="edit"]').click();
+  await page.locator('#entrySite').fill('Revised account');
+  await page.locator('#entrySaveBtn').click();
+  await expect(page.locator('#entryDialog')).not.toBeVisible();
+  await page.locator('.entry-more-toggle').click();
+  await page.locator('[data-action="favorite"]').click();
+  await expect(page.locator('#statFav')).toHaveText('1');
+  await page.locator('#searchInput').fill('nothing matches this');
+  await expect(page.locator('#emptyTitle')).toHaveText('Nothing matches');
+  await page.locator('#searchInput').fill('Revised');
+  await expect(page.locator('.entry')).toHaveCount(1);
+  await page.locator('#settingsBtn').click();
+  await page.locator('#changeCurrent').fill(master);
+  await page.locator('#changeNew').fill('new random master phrase 67');
+  await page.locator('#changeConfirm').fill('new random master phrase 67');
+  await page.locator('#settingsForm button[type="submit"]').click();
+  await expect(page.locator('#settingsOk')).toBeVisible();
+  await page.locator('#settingsCloseBtn').click();
+  const backupPromise = page.waitForEvent('download');
+  await page.locator('#exportBtn').click();
+  const download = await backupPromise;
+  const fs = await import('node:fs/promises');
+  const backup = await fs.readFile(await download.path());
+  expect(backup.toString()).not.toContain(secret);
+  await page.reload();
+  await enter(page);
+  await expect(page.locator('#unlockForm')).toBeVisible();
+  await page.locator('#unlockPassword').fill(master);
+  await page.locator('#unlockSubmit').click();
+  await expect(page.locator('#unlockError')).toContainText('Could not unlock');
+  await page.waitForTimeout(1100);
+  await unlock(page, 'new random master phrase 67');
+  await page.locator('#settingsBtn').click();
+  await page.locator('#deleteConfirm').fill('DELETE');
+  await page.locator('#deleteVaultBtn').click();
+  await page.locator('#confirmOkBtn').click();
+  await expect(page.locator('#setupForm')).toBeVisible();
+  expect(await raw(page)).toBeNull();
+  await page.locator('#importFile').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: backup });
+  await expect(page.locator('#unlockForm')).toBeVisible();
+  await unlock(page, 'new random master phrase 67');
+  await expect(page.locator('.entry-site')).toContainText('Revised account');
+  expect(errors).toEqual([]);
+});
+
+test('locking clears open editor, generator, settings, revealed values and search', async ({ page }) => {
+  await create(page); await add(page);
+  await page.locator('[data-action="reveal"]').click();
+  await page.locator('#searchInput').fill('Example');
+  await page.locator('#newEntryBtn').click();
+  await page.locator('#entryPassword').fill('unsaved sensitive secret');
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  expect(await page.locator('#entryPassword').inputValue()).toBe('');
+  expect(await page.locator('#searchInput').inputValue()).toBe('');
+  expect(await page.locator('#entryList').textContent()).toBe('');
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  expect(await page.content()).not.toContain(secret);
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: false }); });
+  await unlock(page);
+  await page.locator('#generatorBtn').click();
+  expect(await page.locator('#genOutput').inputValue()).not.toBe('');
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  expect(await page.locator('#genOutput').inputValue()).toBe('');
+});
+
+test('failed persistence preserves previous ciphertext and does not report success', async ({ page }) => {
+  await create(page); await add(page);
+  const previous = await raw(page);
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); }; });
+  await page.locator('[data-action="edit"]').click();
+  await page.locator('#entrySite').fill('Should not persist');
+  await page.locator('#entrySaveBtn').click();
+  await expect(page.locator('#entryError')).toContainText('could not save');
+  expect(await raw(page)).toBe(previous);
+  await page.locator('#entryCancelBtn').click();
+  await expect(page.locator('.entry-site')).toHaveText('Example account');
+});
+
+test('corrupt local data is never silently replaced and can be recovered with a valid backup', async ({ page }) => {
+  await create(page);
+  const backup = await raw(page);
+  await page.evaluate(() => localStorage.setItem('vault.v1', 'damaged-but-valuable-file'));
+  await page.reload();
+  await enter(page);
+  await expect(page.locator('#storageError')).toBeVisible();
+  await expect(page.locator('#setupForm')).not.toBeVisible();
+  expect(await raw(page)).toBe('damaged-but-valuable-file');
+  await page.locator('#importFile').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
+  await expect(page.locator('#confirmDialog')).toBeVisible();
+  await page.locator('#confirmOkBtn').click();
+  await expect(page.locator('#unlockForm')).toBeVisible();
+  expect(await raw(page)).toBe('damaged-but-valuable-file');
+  await unlock(page);
+});
+
+test('wrong backup password and invalid KDF cannot overwrite the current vault', async ({ page }) => {
+  await create(page); await add(page);
+  const before = await raw(page);
+  await page.locator('#lockState').click();
+  const bad = JSON.parse(before); bad.kdf.iterations = 1;
+  await page.locator('#importFile').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(bad)) });
+  await expect(page.locator('#toast')).toContainText('Unsupported');
+  expect(await raw(page)).toBe(before);
+  await page.locator('#importFile').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(before) });
+  await page.locator('#confirmOkBtn').click();
+  await page.locator('#unlockPassword').fill('incorrect password');
+  await page.locator('#unlockSubmit').click();
+  await expect(page.locator('#unlockError')).toBeVisible();
+  expect(await raw(page)).toBe(before);
+  await page.locator('#cancelImportBtn').click();
+  await expect(page.locator('#cancelImportBtn')).not.toBeVisible();
+});
+
+test('auto-lock while crypto is pending does not reopen the vault or save stale plaintext', async ({ page }) => {
+  await create(page);
+  const before = await raw(page);
+  await page.evaluate(() => {
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    crypto.subtle.encrypt = async (...args) => { await new Promise(resolve => setTimeout(resolve, 350)); return encrypt(...args); };
+  });
+  await page.locator('#newEntryBtn').click();
+  await page.locator('#entrySite').fill('Pending entry');
+  await page.locator('#entryPassword').fill(secret);
+  await page.locator('#entrySaveBtn').click();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await page.waitForTimeout(650);
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  expect(await raw(page)).toBe(before);
+  expect(await page.locator('#entryPassword').inputValue()).toBe('');
+});
+
+test('inactivity locks after configured timeout', async ({ page }) => {
+  await create(page);
+  await page.locator('#settingsBtn').click();
+  await page.locator('#settingAutolock').selectOption('30');
+  await page.locator('#settingsForm button[type="submit"]').click();
+  await expect(page.locator('#settingsOk')).toBeVisible();
+  await page.locator('#settingsCloseBtn').click();
+  await page.clock.install();
+  await page.locator('#searchInput').click();
+  await page.clock.fastForward(31000);
+  await expect(page.locator('#lockScreen')).toBeVisible();
+});
+
+test('cross-tab saved changes invalidate an open vault', async ({ page, context }) => {
+  await create(page);
+  const other = await context.newPage();
+  await other.goto('./');
+  await enter(other);
+  await unlock(other);
+  // Simulated storage event delivery is real: a write from the other page.
+  await other.evaluate(() => localStorage.removeItem('vault.v1'));
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  await expect(page.locator('#setupForm')).toBeVisible();
+});
+
+test('generator choices, responsive layout, network isolation, and accessibility', async ({ page }) => {
+  const requests = [];
+  page.on('request', request => requests.push(request.url()));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+  await enter(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  let audit = await new AxeBuilder({ page }).analyze();
+  expect(audit.violations).toEqual([]);
+  await create(page);
+  await page.locator('#generatorBtn').click();
+  await page.locator('#genLength').fill('32');
+  await expect(page.locator('#genOutput')).toHaveValue(/.{32}/);
+  for (const id of ['genUpper', 'genLower', 'genDigits', 'genSymbols']) await page.locator('#' + id).uncheck();
+  await expect(page.locator('#genError')).toContainText('Select at least one');
+  await expect(page.locator('#genCopyBtn')).toBeDisabled();
+  await page.locator('#genDigits').check();
+  await expect(page.locator('#genOutput')).toHaveValue(/^\d{32}$/);
+  audit = await new AxeBuilder({ page }).analyze();
+  expect(audit.violations).toEqual([]);
+  expect(requests.every(url => url.startsWith('http://localhost:3000/'))).toBe(true);
+});
+
+test('storage denied blocks creation and never claims to save', async ({ page }) => {
+  await page.addInitScript(() => { Storage.prototype.getItem = () => { throw new DOMException('Blocked', 'SecurityError'); }; });
+  await page.goto('./');
+  await enter(page);
+  await expect(page.locator('#storageError')).toBeVisible();
+  await expect(page.locator('#setupForm')).not.toBeVisible();
+  await expect(page.locator('#unlockForm')).not.toBeVisible();
+});
+
+test('a failed password change is transactional and does not alter the master password', async ({ page }) => {
+  await create(page); await add(page);
+  const previous = await raw(page);
+  await page.locator('#settingsBtn').click();
+  await page.locator('#changeCurrent').fill(master);
+  await page.locator('#changeNew').fill('another synthetic master 648');
+  await page.locator('#changeConfirm').fill('another synthetic master 648');
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); }; });
+  await page.locator('#settingsForm button[type="submit"]').click();
+  await expect(page.locator('#settingsError')).toContainText('could not save');
+  expect(await raw(page)).toBe(previous);
+  await page.reload();
+  await enter(page);
+  await unlock(page);
+  await expect(page.locator('.entry')).toHaveCount(1);
+});
+
+test('revealed passwords auto-hide and the ledger passes automated accessibility checks', async ({ page }) => {
+  await create(page); await add(page);
+  const audit = await new AxeBuilder({ page }).analyze();
+  expect(audit.violations).toEqual([]);
+  await page.clock.install();
+  await page.locator('[data-action="reveal"]').click();
+  await expect(page.locator('.entry code')).toHaveText(secret);
+  await page.clock.fastForward(11000);
+  await expect(page.locator('.entry code')).not.toHaveText(secret);
+});
+
+test('entry actions disclose progressively, preserve keyboard focus, and meet touch target size', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await create(page); await add(page);
+  await expect(page.locator('[data-action="copy-username"]')).not.toBeVisible();
+  await page.locator('.entry-more-toggle').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-action="copy-username"]')).toBeVisible();
+  await page.locator('[data-action="favorite"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#statFav')).toHaveText('1');
+  await expect(page.locator('[data-action="favorite"]')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.entry-more')).not.toHaveAttribute('open');
+  await expect(page.locator('.entry-more-toggle')).toBeFocused();
+  const sizes = await page.locator('button:visible, summary:visible').evaluateAll(elements => elements.map(el => {
+    const rect = el.getBoundingClientRect();
+    return { label: el.textContent, width: rect.width, height: rect.height };
+  }));
+  expect(sizes.filter(size => size.width < 44 || size.height < 44)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('pointer dialogs have functional motion; keyboard and reduced-motion dialogs do not', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('./');
+  await enter(page);
+  await page.locator('#helpBtn').click();
+  await expect(page.locator('#helpDialog')).toHaveCSS('animation-name', 'dialog-enter');
+  await page.keyboard.press('Escape');
+  await page.locator('#helpBtn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#helpDialog')).toHaveCSS('animation-name', 'none');
+  await page.keyboard.press('Escape');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('#helpBtn').click();
+  await expect(page.locator('#helpDialog')).toHaveCSS('animation-name', 'none');
+  await expect(page.locator('#helpDialog')).toHaveCSS('transform', 'none');
+});
+
+test('slow crypto shows loading feedback and restores action label after completion', async ({ page }) => {
+  await create(page);
+  await page.evaluate(() => {
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    crypto.subtle.encrypt = async (...args) => { await new Promise(resolve => setTimeout(resolve, 800)); return encrypt(...args); };
+  });
+  await page.locator('#newEntryBtn').click();
+  await page.locator('#entrySite').fill('Synthetic loading test');
+  await page.locator('#entryPassword').fill(secret);
+  await page.locator('#entrySaveBtn').click();
+  await expect(page.locator('#entrySaveBtn')).toHaveText('Encrypting and saving…');
+  await expect(page.locator('#entrySaveBtn')).toBeDisabled();
+  await expect(page.locator('#entryForm .operation-status')).toBeVisible();
+  await expect(page.locator('#entryDialog')).not.toBeVisible();
+  await page.locator('#newEntryBtn').click();
+  await expect(page.locator('#entrySaveBtn')).toHaveText('Save entry');
+  await expect(page.locator('#entrySaveBtn')).toBeEnabled();
+});
+
+test('silver dial supports pointer turning and keyboard control without unlocking', async ({ page }) => {
+  await page.goto('./');
+  await enter(page);
+  const dial = page.locator('#dialControl');
+  await dial.focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowRight');
+  await expect(dial).toHaveAttribute('aria-valuenow', '1');
+  await page.keyboard.press('End');
+  await expect(dial).toHaveAttribute('aria-valuenow', '99');
+  await page.keyboard.press('Home');
+  const box = await dial.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 8, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(dial).toHaveAttribute('aria-valuenow', '25');
+  await expect(page.locator('#vaultScreen')).not.toBeVisible();
+  expect(await raw(page)).toBeNull();
+  await page.locator('#setupPassword').fill('synthetic password length test');
+  await expect(dial).toHaveAttribute('data-motion', 'typing');
+});
+
+test('actual safe page opens only after success, manager zooms in, and locking cancels motion immediately', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await create(page);
+  await expect(page.locator('#lockBtn, #openingDoor')).toHaveCount(0);
+  await expect(page.locator('#lockScreen')).toHaveClass(/page-opening/);
+  await expect(page.locator('#lockScreen')).toHaveAttribute('inert');
+  await expect(page.locator('#lockScreen')).toHaveAttribute('aria-hidden', 'true');
+  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('animation-name', 'authentication-page-open');
+  await expect(page.locator('#vaultScreen')).toHaveCSS('animation-name', 'manager-zoom-in');
+  await expect(page.locator('#lockScreen')).toHaveCSS('pointer-events', 'none');
+  await expect(page.locator('#setupPassword')).toHaveValue('');
+  await expect(page.locator('#setupConfirm')).toHaveValue('');
+  await page.locator('#lockState').click();
+  await expect(page.locator('#vaultScreen')).toBeHidden();
+  await expect(page.locator('#lockScreen')).not.toHaveClass(/page-opening/);
+  await expect(page.locator('#lockScreen')).not.toHaveAttribute('inert');
+  await expect(page.locator('#lockScreen')).not.toHaveAttribute('aria-hidden');
+  await expect(page.locator('#entryList')).toBeEmpty();
+  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('animation-name', 'authentication-page-return');
+  await page.locator('#unlockPassword').fill('wrong synthetic password');
+  await page.locator('#unlockSubmit').click();
+  await expect(page.locator('#unlockError')).toBeVisible();
+  await expect(page.locator('#lockScreen')).not.toHaveClass(/page-opening/);
+  await page.waitForTimeout(1100);
+  await unlock(page);
+  await expect(page.locator('#vaultScreen')).toHaveCSS('animation-name', 'manager-zoom-in');
+  await expect(page.locator('#unlockPassword')).toHaveValue('');
+  await expect(page.locator('#lockScreen')).toBeHidden();
+  await expect(page.locator('#vaultScreen')).not.toHaveClass(/page-entering/);
+});
+
+test('reduced motion and keyboard input skip or cancel page-opening and zoom effects', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await create(page);
+  await expect(page.locator('#lockScreen')).toBeHidden();
+  await expect(page.locator('#vaultScreen')).toHaveCSS('animation-name', 'none');
+  await page.locator('#lockState').click();
+  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('animation-name', 'none');
+  await unlock(page);
+  await expect(page.locator('#vaultScreen')).toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.locator('#lockState').click();
+  await page.locator('#unlockPassword').fill(master);
+  await page.locator('#unlockSubmit').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#vaultScreen')).toBeVisible();
+  await expect(page.locator('#lockScreen')).toBeHidden();
+  await expect(page.locator('#vaultScreen')).toHaveCSS('animation-name', 'none');
+  await page.locator('#lockState').click();
+  await unlock(page);
+  await expect(page.locator('#vaultScreen')).toHaveCSS('animation-name', 'manager-zoom-in');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(page.locator('#lockScreen')).toBeHidden();
+  await expect(page.locator('#vaultScreen')).not.toHaveClass(/page-entering/);
+});
+
+test('silver identity, floating password labels, animated eye controls and strength meter', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('./');
+  const headerMark = await page.locator('.brand-mark svg').innerHTML();
+  expect(await page.locator('.intro-logo svg').innerHTML()).toBe(headerMark);
+  await expect(page.locator('.intro-logo')).toHaveCSS('color', 'rgb(205, 213, 224)');
+  await enter(page);
+  await expect(page.locator('.mechanism-label, .hardware-spec')).toHaveCount(0);
+  await expect(page.locator('#dialHint')).toHaveClass('visually-hidden');
+  await expect(page.locator('#lockState .state-icon')).toBeVisible();
+  await expect(page.locator('#helpBtn svg')).toBeVisible();
+  const label = page.locator('label[for="setupPassword"]');
+  await expect(label).toHaveCSS('transform', 'none');
+  await page.locator('#setupPassword').click();
+  await expect.poll(() => label.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).m42)).toBe(-13);
+  await page.locator('#setupPassword').fill(master);
+  await expect(page.locator('#setupMeterBar')).toHaveCSS('transition-duration', '0.42s, 0.25s');
+  await page.locator('#setupShow').click();
+  await expect(page.locator('#setupPassword')).toHaveAttribute('type', 'text');
+  await expect(page.locator('#setupShow')).toHaveAccessibleName('Hide master password');
+  await expect(page.locator('#setupShow .eye-slash')).toHaveCSS('stroke-dashoffset', '0px');
+  await page.locator('#setupShow').click();
+  await expect(page.locator('#setupPassword')).toHaveAttribute('type', 'password');
+  await expect(page.locator('#setupShow')).toHaveAccessibleName('Show master password');
+  await page.locator('#setupConfirm').fill(master);
+  await page.locator('#setupSubmit').click();
+  await expect(page.locator('#vaultScreen')).toBeVisible();
+  await expect(page.locator('#creationFeedback')).toBeVisible();
+  await expect(page.locator('#creationFeedback')).toHaveCSS('animation-name', 'creation-complete');
+  await expect(page.locator('#lockStateText')).toHaveText('Unlocked');
+  await expect(page.locator('#lockState .state-icon')).toBeVisible();
+  await page.locator('#lockState').click();
+  await expect(page.locator('#creationFeedback')).toBeHidden();
+  await expect(page.locator('#lockStateText')).toHaveText('Locked');
+  await expect(page.locator('#setupShow')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#setupShow .eye-icon')).toHaveCount(1);
+  await expect(page.locator('label[for="unlockPassword"]')).toHaveCSS('transform', 'none');
+});
+
+test('security information opens at the heading, is accessible and skips animation for reduced motion', async ({ page }) => {
+  await page.goto('./');
+  await enter(page);
+  await page.locator('#helpBtn').click();
+  await expect(page.locator('#helpTitle')).toBeFocused();
+  expect(await page.locator('#helpDialog').evaluate(el => el.scrollTop)).toBe(0);
+  await expect(page.locator('#helpDialog .security-card')).toHaveCount(7);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#helpBtn')).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('#helpBtn').click();
+  await expect(page.locator('.security-card').first()).toHaveCSS('animation-name', 'none');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('#lockState')).toBeVisible();
+  await expect(page.locator('#helpBtn')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('security carousel shows one card, navigates both ways, wraps, and resets on reopen', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('./');
+  await enter(page);
+  await expect(page.locator('#setupShow')).toHaveCSS('border-top-width', '0px');
+  await expect(page.locator('#setupShow')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.locator('#helpBtn').click();
+  await expect(page.locator('.security-card:visible')).toHaveCount(1);
+  await expect(page.locator('#securityPosition')).toContainText('1 / 7');
+  await expect(page.locator('#helpDialog')).toHaveCSS('transform', 'none');
+  const height = await page.locator('#securitySlides').evaluate(el => el.getBoundingClientRect().height);
+  for (let i = 2; i <= 7; i++) {
+    await page.locator('#securityNext').click();
+    await expect(page.locator('#securityPosition')).toContainText(`${i} / 7`);
+    await expect(page.locator('.security-card:visible')).toHaveCount(1);
+    await expect(page.locator('.security-card[aria-hidden="true"]')).toHaveCount(6);
+    expect(await page.locator('#securitySlides').evaluate(el => el.getBoundingClientRect().height)).toBe(height);
+  }
+  await expect(page.locator('.security-card.is-active')).toContainText('unaudited');
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.locator('#securityNext').click();
+  await expect(page.locator('#securityPosition')).toContainText('1 / 7');
+  await page.locator('#securityPrev').click();
+  await expect(page.locator('#securityPosition')).toContainText('7 / 7');
+  await expect(page.locator('#securityPrev')).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(page.locator('#securityPosition')).toContainText('1 / 7');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#securityPosition')).toContainText('2 / 7');
+  await expect(page.locator('.security-card.is-active')).toHaveCSS('animation-name', 'none');
+  await page.locator('.security-dot').nth(3).click();
+  await expect(page.locator('#securityPosition')).toContainText('4 / 7');
+  await expect(page.locator('.security-dot').nth(3)).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await page.locator('#helpBtn').click();
+  await expect(page.locator('#securityPosition')).toContainText('1 / 7');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('#securityNext').click();
+  await expect(page.locator('.security-card.is-active')).toHaveCSS('animation-name', 'none');
+});
+
+test('security carousel supports mobile touch swipes without horizontal overflow', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await page.goto('http://localhost:3000/Password-Manager/');
+  await expect(page.locator('#introOpenBtn')).toBeEnabled();
+  await page.locator('#introOpenBtn').tap();
+  await expect(page.locator('#introScreen')).toBeHidden();
+  await page.locator('#helpBtn').tap();
+  const rect = await page.locator('#securitySlides').boundingBox();
+  const cdp = await context.newCDPSession(page);
+  const y = rect.y + rect.height / 2;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 290, y }] });
+  for (let x = 270; x >= 100; x -= 10) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.locator('#securityPosition')).toContainText('2 / 7');
+  await expect(page.locator('.security-card:visible')).toHaveCount(1);
+  expect(await page.locator('#helpDialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  for (const dot of await page.locator('.security-dot').all()) {
+    const box = await dot.boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+  await context.close();
+});
+
+test('lock-status button focuses authentication when locked and locks immediately when unlocked', async ({ page }) => {
+  await page.goto('./');
+  await enter(page);
+  const badge = page.locator('#lockState');
+  await expect(badge).toHaveRole('button');
+  await expect(badge).toHaveAccessibleName('Locked — enter master password');
+  await badge.click();
+  await expect(page.locator('#setupPassword')).toBeFocused();
+  expect(await page.evaluate(() => localStorage.getItem('vault.v1'))).toBeNull();
+  await page.locator('#setupPassword').fill(master);
+  await page.locator('#setupConfirm').fill(master);
+  await page.locator('#setupSubmit').click();
+  await expect(page.locator('#vaultScreen')).toBeVisible();
+  await expect(badge).toHaveAccessibleName('Unlocked — lock vault');
+  await expect(badge.locator('svg')).toBeVisible();
+  await badge.click();
+  await expect(page.locator('#vaultScreen')).toBeHidden();
+  await expect(page.locator('#openingDoor')).toHaveCount(0);
+  await expect(page.locator('#creationFeedback')).toBeHidden();
+  await expect(badge).toHaveAccessibleName('Locked — enter master password');
+  await badge.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#unlockPassword')).toBeFocused();
+  await expect(page.locator('#vaultScreen')).toBeHidden();
+  await page.locator('#unlockPassword').fill(master);
+  await page.locator('#unlockSubmit').click();
+  await expect(page.locator('#vaultScreen')).toBeVisible();
+  await badge.focus();
+  await page.keyboard.press('Space');
+  await expect(page.locator('#vaultScreen')).toBeHidden();
+  await expect(page.locator('#unlockPassword')).toHaveValue('');
+});
+
+test('mobile page transition is interruptible and cannot reveal private content after pagehide', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await create(page);
+  await expect(page.locator('#lockScreen')).toHaveClass(/page-opening/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#lockScreen')).toBeHidden();
+  await expect(page.locator('#vaultScreen')).not.toHaveClass(/page-entering/);
+  await page.locator('#lockState').click();
+  await page.locator('#unlockPassword').fill(master);
+  await page.locator('#unlockSubmit').click();
+  await expect(page.locator('#lockScreen')).toHaveClass(/page-opening/);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await expect(page.locator('#vaultScreen')).toBeHidden();
+  await expect(page.locator('#lockScreen')).not.toHaveClass(/page-opening/);
+  await expect(page.locator('#unlockPassword')).toHaveValue('');
+  await page.waitForTimeout(800);
+  await expect(page.locator('#vaultScreen')).toBeHidden();
+  await expect(page.locator('#lockScreen')).toBeVisible();
+});

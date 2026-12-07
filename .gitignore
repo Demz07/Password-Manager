@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.arena/
+.cache/
+playwright-report/
+test-results/
+coverage/
+*.log
+*.tgz
+vault-backup-*.json
+vault-recovery-*.json
+.env
+.env.*
+!.env.example
