@@ -847,3 +847,12 @@ dialog.instant-close, dialog.instant-close::backdrop { transition: none !importa
   #entryForm .entry-step, #entryError, #entryForm .dialog-actions, #entryForm .operation-status { grid-column: 1 / -1; }
   #entryNotes { height: 72px; }
 }
+
+/* Keep privacy scrollbars out of the dialog and card copy without clipping
+   warnings. Native overflow scrolling remains available for short viewports,
+   browser zoom and larger text; keep the expanding rail's geometry stable. */
+#helpDialog, #helpDialog .security-card-content { scrollbar-width: none; }
+#helpDialog::-webkit-scrollbar, #helpDialog .security-card-content::-webkit-scrollbar { display: none; }
+@media (min-width: 900px) {
+  #helpDialog { padding: 24px; }
+}
