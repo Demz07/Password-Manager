@@ -645,13 +645,96 @@ button.lock-state:disabled { opacity: .5; cursor: not-allowed; }
 }
 
 /* Open the real, cleared safe page; bring the manager forward behind it. */
-#lockScreen.page-opening { position: fixed; left: var(--door-left); top: var(--door-top); width: var(--door-width); z-index: 25; pointer-events: none; perspective: 1800px; }
-#lockScreen.page-opening .safe-door { transform-origin: left center; backface-visibility: hidden; }
+#lockScreen.page-opening { display: contents; pointer-events: none; }
+#lockScreen.page-opening .safe-door { position: fixed; left: var(--door-left); top: var(--door-top); width: var(--door-width); height: var(--door-height); margin: 0; z-index: 25; transform-origin: left center; backface-visibility: hidden; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-  #lockScreen.page-opening .safe-door { animation: authentication-page-open 600ms cubic-bezier(.32, .02, .2, 1) both; }
-  #vaultScreen.page-entering { transform-origin: 50% 25%; animation: manager-zoom-in 640ms cubic-bezier(.22, 1, .36, 1) both; }
+  #lockScreen.page-opening .safe-door { animation: authentication-page-open 760ms cubic-bezier(.4, 0, .2, 1) both; }
+  #vaultScreen.page-entering { transform-origin: 50% 25%; animation: manager-zoom-in 800ms cubic-bezier(.22, 1, .36, 1) both; }
   #lockScreen.page-returning .safe-door { animation: authentication-page-return 320ms cubic-bezier(.22, 1, .36, 1) both; }
 }
-@keyframes authentication-page-open { from { transform: rotateY(0); opacity: 1; } to { transform: rotateY(-96deg); opacity: 0; } }
+@keyframes authentication-page-open { 0% { transform: perspective(1800px) rotateY(0) scale(1); opacity: 1; } 40% { transform: perspective(1800px) rotateY(-24deg) scale(.94); opacity: .9; } 100% { transform: perspective(1800px) rotateY(-68deg) scale(.76); opacity: 0; } }
 @keyframes manager-zoom-in { from { transform: translateY(14px) scale(.94); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes authentication-page-return { from { transform: translateY(8px) scale(.985); opacity: .4; } to { transform: none; opacity: 1; } }
+
+/* From Uiverse.io by dovatgabriel - https://uiverse.io/dovatgabriel/polite-wombat-84
+   MIT License, Copyright (c) dovatgabriel (Gabriel)
+   Scoped expanding-card adaptation, with readable silver-theme privacy content. */
+.security-card-trigger { display: none; }
+@media (min-width: 900px) {
+  #helpDialog { width: min(1060px, calc(100vw - 64px)); }
+  #securitySlides { display: flex; gap: 10px; overflow: visible; border-radius: 0; }
+  #securitySlides .security-card { position: relative; visibility: visible; pointer-events: auto; flex: 1 1 0; min-width: 44px; min-height: 390px; height: 390px; padding: 0; border-radius: 16px; overflow: hidden; background: #171B21; }
+  #securitySlides .security-card.is-active { flex-grow: 6; background: #2A3039; }
+  .security-card-trigger { display: flex; justify-content: center; align-items: center; position: absolute; inset: 0; width: 100%; padding: 0; border: 0; border-radius: 16px; background: transparent; color: #C5CEDB; cursor: pointer; font-family: var(--font-mono); font-size: 16px; }
+  .security-card.is-active .security-card-trigger { position: relative; inset: auto; width: 100%; height: 48px; justify-content: flex-start; padding-left: 24px; font-size: 12px; color: #DCE4EF; }
+  .security-card-trigger:focus-visible { outline-offset: -4px; }
+  .security-card-content { display: none; visibility: hidden; padding: 0 24px 24px; }
+  .security-card.is-active .security-card-content { display: block; visibility: visible; height: calc(100% - 48px); overflow-y: auto; }
+  #helpDialog[open] #securitySlides .security-card { animation: none; }
+  .security-card h3 { font-size: 17px; }
+  .security-card p { font-size: 14px; }
+}
+@media (min-width: 900px) and (prefers-reduced-motion: no-preference) {
+  body[data-input="pointer"] #securitySlides .security-card { transition: flex-grow .3s ease, background-color .3s ease; }
+}
+@media (max-width: 899px) {
+  .security-card-content { visibility: hidden; }
+  .security-card.is-active .security-card-content { display: block; visibility: visible; }
+}
+
+/* Center the safe in the available shell; compact sizing without small targets. */
+body[data-state="locked"] #main { display: flex; align-items: center; justify-content: center; padding: 20px 24px; }
+body[data-state="locked"] .lock-screen { width: 100%; padding: 12px 8px; }
+.lock-panel.safe-door { width: 100%; max-width: 1000px; min-height: 0; padding: 36px 40px; gap: 40px; grid-template-columns: minmax(200px, 1fr) minmax(300px, 360px); border-width: 6px; border-radius: 22px; }
+.dial-assembly { width: min(100%, 280px); }
+.lock-copy { padding: 24px; min-width: 0; }
+.lock-copy h1 { font-size: clamp(26px, 3vw, 34px); }
+.lock-copy .lede { margin-bottom: 18px; }
+@media (min-width: 640px) and (max-width: 1000px) {
+  .lock-panel.safe-door { max-width: 800px; grid-template-columns: minmax(140px, .8fr) minmax(280px, 1.2fr); padding: 24px; gap: 24px; }
+  .dial-assembly { width: min(100%, 220px); }
+  .lock-copy { padding: 20px; }
+}
+@media (max-width: 639px) {
+  body[data-state="locked"] #main { padding: 16px 20px; }
+  body[data-state="locked"] .lock-screen { padding: 8px 0; }
+  .lock-panel.safe-door { max-width: 420px; grid-template-columns: minmax(0, 1fr); padding: 20px 14px 16px; gap: 16px; border-width: 4px; border-radius: 18px; }
+  .dial-assembly { width: 128px; padding: 8px; }
+  .dial-rim { padding: 8px; }
+  .dial-control:focus-visible { outline-offset: 6px; }
+  .safe-door::before, .safe-door::after { width: 12px; left: -12px; height: 48px; }
+  .lock-copy { padding: 16px; }
+  .lock-copy h1 { font-size: 26px; letter-spacing: -.8px; }
+  .lock-copy .lede { font-size: 13px; margin-bottom: 16px; }
+  .lock-copy .field { margin-bottom: 10px; }
+  .lock-copy .floating-password input { min-height: 54px; padding: 22px 52px 7px 12px; }
+  .lock-copy .floating-password label { left: 12px; top: 16px; font-size: 14px; }
+  .lock-copy .floating-password input:focus + label, .lock-copy .floating-password input:not(:placeholder-shown) + label { transform: translateY(-11px) scale(.76); }
+  .lock-copy .floating-password .eye-toggle { top: 5px; right: 4px; }
+  .lock-copy .meter-text { font-size: 11px; margin-bottom: 12px; }
+  .lock-copy .form-note.small { font-size: 11px; }
+  .lock-foot { margin-top: 12px; padding-top: 10px; }
+  .lock-copy .form .btn-block + .form-note { margin-top: 10px; margin-bottom: 0; }
+  .topbar { flex-wrap: wrap; padding: 12px 16px; gap: 8px; }
+  .brand { gap: 8px; }
+  .brand-mark svg { width: 24px; height: 24px; }
+  .brand-name { font-size: 20px; }
+  .brand-sub { display: none; }
+  .topbar-actions, body[data-state="open"] .topbar-actions { width: auto; gap: 6px; margin-left: auto; }
+  .topbar-actions .btn { font-size: 11px; padding: 8px; }
+  button.lock-state { padding: 5px 9px; font-size: 12px; }
+  #helpBtn { gap: 6px; }
+  .site-foot { padding: 16px; }
+}
+@media (max-height: 500px) and (min-width: 640px) {
+  body[data-state="locked"] #main { padding-top: 12px; padding-bottom: 12px; }
+  .lock-panel.safe-door { padding: 20px 24px; }
+  .dial-assembly { width: 172px; }
+}
+
+/* Equal outer tracks center the entire authentication section in the viewport.
+   Intrinsic minimums let small/short screens grow and scroll instead of crop. */
+body[data-state="locked"] .app-shell { display: grid; grid-template-rows: minmax(min-content, 1fr) auto minmax(min-content, 1fr); }
+body[data-state="locked"] .topbar { align-self: start; }
+body[data-state="locked"] .site-foot { align-self: end; }
+body[data-state="locked"] .site-foot p { margin: 0; }

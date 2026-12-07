@@ -103,6 +103,7 @@ function clearSecrets() {
   for (const id of ['statTotal', 'statFav', 'statAttention']) $(id).textContent = '0';
   $('ledgerCount').textContent = '0 entries';
   $('setupMeterBar').style.transform = 'scaleX(0)';
+  $('setupMeterText').textContent = passwordQuality('').label;
   $('entryMeterBar').style.transform = 'scaleX(0)';
   $('entryMeterText').textContent = '';
   $('confirmText').textContent = '';
@@ -153,13 +154,15 @@ function cancelPageMotion() {
   screen.hidden = document.body.dataset.state === 'open';
   screen.inert = false;
   screen.removeAttribute('aria-hidden');
-  for (const name of ['--door-left', '--door-top', '--door-width']) screen.style.removeProperty(name);
+  const panel = screen.querySelector('.safe-door');
+  for (const name of ['--door-left', '--door-top', '--door-width', '--door-height']) panel.style.removeProperty(name);
   $('vaultScreen').classList.remove('page-entering');
 }
-function showUnlocked() {
+function showUnlocked(panelBounds = null) {
   const animate = canAnimatePages();
-  // Move the actual cleared authentication page, never a screenshot or clone.
-  const rect = animate ? $('lockScreen').getBoundingClientRect() : null;
+  // Animate only the actual cleared safe panel, never the surrounding page or a clone.
+  const panel = $('lockScreen').querySelector('.safe-door');
+  const rect = animate ? panelBounds || panel.getBoundingClientRect() : null;
   cancelPageMotion();
   document.body.dataset.state = 'open';
   $('lockScreen').hidden = !animate;
@@ -167,12 +170,13 @@ function showUnlocked() {
     const screen = $('lockScreen');
     screen.inert = true;
     screen.setAttribute('aria-hidden', 'true');
-    screen.style.setProperty('--door-left', `${rect.left}px`);
-    screen.style.setProperty('--door-top', `${rect.top}px`);
-    screen.style.setProperty('--door-width', `${rect.width}px`);
+    panel.style.setProperty('--door-left', `${rect.left}px`);
+    panel.style.setProperty('--door-top', `${rect.top}px`);
+    panel.style.setProperty('--door-width', `${rect.width}px`);
+    panel.style.setProperty('--door-height', `${rect.height}px`);
     screen.classList.add('page-opening');
     $('vaultScreen').classList.add('page-entering');
-    pageMotionTimer = setTimeout(cancelPageMotion, 720);
+    pageMotionTimer = setTimeout(cancelPageMotion, 940);
   }
   $('vaultScreen').hidden = false;
   $('lockStateText').textContent = 'Unlocked';
@@ -491,6 +495,21 @@ function wireSecurityCarousel() {
   const slides = [...dialog.querySelectorAll('.security-card')];
   let index = 0;
   let touchStart = null;
+  const hoverCards = matchMedia('(min-width: 900px) and (hover: hover) and (pointer: fine)');
+  const triggers = slides.map((slide, i) => {
+    const content = slide.querySelector('.security-card-content');
+    content.id = `securityContent${i + 1}`;
+    const trigger = node('button', 'security-card-trigger', String(i + 1).padStart(2, '0'));
+    trigger.type = 'button';
+    trigger.setAttribute('aria-label', `${String(i + 1).padStart(2, '0')}: ${slide.querySelector('h3').textContent}`);
+    trigger.setAttribute('aria-controls', content.id);
+    trigger.addEventListener('click', () => show(i));
+    slide.addEventListener('pointerenter', event => {
+      if (hoverCards.matches && event.pointerType === 'mouse' && document.body.dataset.input === 'pointer') show(i);
+    });
+    slide.prepend(trigger);
+    return trigger;
+  });
   const dots = slides.map((slide, i) => {
     const button = node('button', 'security-dot');
     button.type = 'button';
@@ -507,8 +526,10 @@ function wireSecurityCarousel() {
     slides.forEach((slide, i) => {
       const active = i === index;
       slide.classList.toggle('is-active', active);
-      slide.inert = !active;
-      slide.setAttribute('aria-hidden', String(!active));
+      const content = slide.querySelector('.security-card-content');
+      content.inert = !active;
+      content.setAttribute('aria-hidden', String(!active));
+      triggers[i].setAttribute('aria-expanded', String(active));
       slide.setAttribute('aria-label', `${i + 1} of ${slides.length}`);
       dots[i].setAttribute('aria-pressed', String(active));
     });
@@ -589,6 +610,7 @@ function wire() {
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', event => {
     if (event.matches) { $('creationFeedback').hidden = true; cancelPageMotion(); }
   });
+  window.addEventListener('resize', cancelPageMotion, { passive: true });
   $('vaultScreen').addEventListener('animationend', event => {
     if (event.target === $('vaultScreen') && event.animationName === 'manager-zoom-in') cancelPageMotion();
   });
@@ -627,8 +649,9 @@ function wire() {
       data = next;
       expectedRaw = raw;
       const buttonRect = $('setupSubmit').getBoundingClientRect();
+      const panelBounds = $('lockScreen').querySelector('.safe-door').getBoundingClientRect();
       clearSecrets();
-      showUnlocked();
+      showUnlocked(panelBounds);
       celebrateCreation(buttonRect);
       toast('Vault created. Save an encrypted backup after adding your logins.');
     });
@@ -664,8 +687,9 @@ function wire() {
       pendingImport = null;
       failures = 0;
       retryAfter = 0;
+      const panelBounds = $('lockScreen').querySelector('.safe-door').getBoundingClientRect();
       clearSecrets();
-      showUnlocked();
+      showUnlocked(panelBounds);
       toast(imported ? 'Encrypted backup restored.' : 'Vault unlocked.');
     });
   });
