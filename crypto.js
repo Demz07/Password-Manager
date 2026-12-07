@@ -47,7 +47,8 @@ export function parseEnvelope(text) {
 export function validateData(value) {
   if (!value || !Array.isArray(value.entries) || value.entries.length > 2000 ||
       ![30, 60, 120, 300, 600].includes(value.settings?.autoLockSec) ||
-      ![10, 30, 60].includes(value.settings?.clipboardSec)) throw new Error('Unsupported vault contents.');
+      ![10, 30, 60].includes(value.settings?.clipboardSec) ||
+      (value.settings.lockOnHide !== undefined && typeof value.settings.lockOnHide !== 'boolean')) throw new Error('Unsupported vault contents.');
   const ids = new Set();
   const entries = value.entries.map(entry => {
     if (!entry || typeof entry.id !== 'string' || !/^[\w-]{1,64}$/.test(entry.id) || ids.has(entry.id) ||
@@ -69,7 +70,7 @@ export function validateData(value) {
       createdAt: entry.createdAt, updatedAt: entry.updatedAt,
     };
   });
-  return { entries, settings: { autoLockSec: value.settings.autoLockSec, clipboardSec: value.settings.clipboardSec } };
+  return { entries, settings: { autoLockSec: value.settings.autoLockSec, clipboardSec: value.settings.clipboardSec, lockOnHide: value.settings.lockOnHide ?? true } };
 }
 export function safeUrl(text) {
   try {

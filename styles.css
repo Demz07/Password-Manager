@@ -856,3 +856,18 @@ dialog.instant-close, dialog.instant-close::backdrop { transition: none !importa
 @media (min-width: 900px) {
   #helpDialog { padding: 24px; }
 }
+
+/* The unlocked shell owns the viewport. Only the manager's main region scrolls;
+   the header/footer stay in normal flex flow, without a hard-coded header gap. */
+body[data-state="open"] { height: 100dvh; min-height: 0; overflow: hidden; }
+body[data-state="open"] .app-shell { height: 100dvh; min-height: 0; overflow: hidden; }
+body[data-state="open"] .topbar, body[data-state="open"] .site-foot { flex: none; }
+body[data-state="open"] #main { min-height: 0; overflow: auto; overscroll-behavior-y: contain; scrollbar-width: none; }
+body[data-state="open"] #main::-webkit-scrollbar { display: none; }
+.tab-lock-setting { border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.tab-lock-setting .check { margin-bottom: 0; font-size: 13px; }
+#tabLockWarning { margin: 4px 0 0; line-height: 1.45; }
+@media (min-width: 600px) and (max-height: 550px) {
+  #settingsPreferences .tab-lock-setting { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1.5fr; column-gap: 12px; align-items: center; }
+  #settingsPreferences #tabLockWarning { margin: 0; }
+}

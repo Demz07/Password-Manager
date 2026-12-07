@@ -179,6 +179,7 @@ function showUnlocked(panelBounds = null) {
   const rect = animate ? panelBounds || measureSafePanel() : null;
   cancelPageMotion();
   document.body.dataset.state = 'open';
+  $('main').scrollTop = 0;
   $('lockScreen').hidden = !animate;
   if (animate) {
     const screen = $('lockScreen');
@@ -204,6 +205,8 @@ function showUnlocked(panelBounds = null) {
   $('searchInput').focus();
 }
 function ensureCurrent(token) {
+  // Background timers may be throttled; never commit using an expired session.
+  if (data && idleDeadline && Date.now() >= idleDeadline) lock('Vault auto-locked.');
   if (token !== epoch) throw new Error('The vault was locked. Unlock it and try again.');
 }
 // Web Locks serializes cooperating tabs; the ciphertext comparison catches stale sessions.
@@ -289,6 +292,7 @@ function node(tag, className, text) {
   return element;
 }
 function render() {
+  if (data) $('tabLockHint').textContent = data.settings.lockOnHide !== false ? 'Locks when you switch tabs.' : 'Stays unlocked across tabs until inactivity lock.';
   const focusedRow = document.activeElement?.closest('.entry');
   const focusedId = focusedRow?.dataset.id;
   const focusedAction = document.activeElement?.dataset.action;
@@ -822,7 +826,7 @@ function wire() {
       password = null;
       $('setupPassword').value = '';
       $('setupConfirm').value = '';
-      const next = { entries: [], settings: { autoLockSec: 120, clipboardSec: 30 } };
+      const next = { entries: [], settings: { autoLockSec: 120, clipboardSec: 30, lockOnHide: true } };
       const encrypted = await seal(next, nextSession);
       ensureCurrent(token);
       const raw = await writeEnvelope(encrypted, previous, token);
@@ -1035,6 +1039,7 @@ function wire() {
     selectSettingsSection('Preferences');
     $('settingAutolock').value = data.settings.autoLockSec;
     $('settingClipboard').value = data.settings.clipboardSec;
+    $('settingLockOnHide').checked = data.settings.lockOnHide !== false;
     $('deleteConfirm').value = '';
     $('deleteVaultBtn').disabled = true;
     error('settingsError');
@@ -1054,7 +1059,7 @@ function wire() {
       error('settingsOk');
       const token = epoch;
       const next = structuredClone(data);
-      if (!$('settingsPreferences').hidden) next.settings = { autoLockSec: Number($('settingAutolock').value), clipboardSec: Number($('settingClipboard').value) };
+      if (!$('settingsPreferences').hidden) next.settings = { autoLockSec: Number($('settingAutolock').value), clipboardSec: Number($('settingClipboard').value), lockOnHide: $('settingLockOnHide').checked };
       let nextSession = session;
       let current = $('changeCurrent').value;
       let password = $('changeNew').value;
@@ -1110,7 +1115,13 @@ function wire() {
     }
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) lock(data ? 'Vault locked when the tab was hidden.' : '');
+    if (document.hidden) {
+      // Locked or authenticating sessions must still invalidate pending work.
+      if (!data || data.settings.lockOnHide !== false) lock(data ? 'Vault locked when the tab was hidden.' : '');
+    } else if (data && Date.now() >= idleDeadline) {
+      // Check before accepting input after a suspended/backgrounded tab resumes.
+      lock('Vault auto-locked.');
+    }
   });
   window.addEventListener('pagehide', () => lock());
   window.addEventListener('storage', event => {
