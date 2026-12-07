@@ -791,6 +791,22 @@ function wireSecurityCarousel() {
   const slides = [...dialog.querySelectorAll('.security-card')];
   let index = 0;
   let touchStart = null;
+  const reader = $('securitySlides');
+  const updateReadHint = () => {
+    const content = slides[index].querySelector('.security-card-content');
+    const more = dialog.open && content.getBoundingClientRect().bottom > reader.getBoundingClientRect().bottom + 1;
+    dialog.dataset.moreToRead = String(more);
+    if (more) reader.setAttribute('aria-describedby', 'securityReadHint');
+    else reader.removeAttribute('aria-describedby');
+  };
+  reader.addEventListener('scroll', updateReadHint, { passive: true });
+  dialog.addEventListener('toggle', updateReadHint);
+  window.addEventListener('resize', updateReadHint, { passive: true });
+  if (globalThis.ResizeObserver) {
+    const observer = new ResizeObserver(updateReadHint);
+    observer.observe(reader);
+    slides.forEach(slide => observer.observe(slide.querySelector('.security-card-content')));
+  }
   const hoverCards = matchMedia('(min-width: 900px) and (hover: hover) and (pointer: fine)');
   const triggers = slides.map((slide, i) => {
     const content = slide.querySelector('.security-card-content');
@@ -815,6 +831,16 @@ function wireSecurityCarousel() {
     $('securityDots').append(button);
     return button;
   });
+  const topic = $('securityTopic');
+  slides.forEach((slide, i) => {
+    const option = node('option', '', `${i + 1} / ${slides.length} · ${slide.querySelector('h3').textContent}`);
+    option.value = String(i);
+    topic.append(option);
+  });
+  topic.addEventListener('change', () => {
+    const next = Number(topic.value);
+    if (Number.isInteger(next) && next >= 0 && next < slides.length) show(next);
+  });
   function show(next) {
     const previous = index;
     index = (next + slides.length) % slides.length;
@@ -829,11 +855,16 @@ function wireSecurityCarousel() {
       slide.setAttribute('aria-label', `${i + 1} of ${slides.length}`);
       dots[i].setAttribute('aria-pressed', String(active));
     });
+    topic.value = String(index);
+    requestAnimationFrame(updateReadHint);
+    $('securitySlides').scrollTop = 0;
+    slides[index].querySelector('.security-card-content').scrollTop = 0;
     $('securityPosition').textContent = `${index + 1} / ${slides.length} — ${slides[index].querySelector('h3').textContent}`;
   }
   $('securityPrev').addEventListener('click', () => show(index - 1));
   $('securityNext').addEventListener('click', () => show(index + 1));
   dialog.addEventListener('keydown', event => {
+    if (event.target === topic) return;
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     show(event.key === 'Home' ? 0 : event.key === 'End' ? slides.length - 1 : index + (event.key === 'ArrowRight' ? 1 : -1));

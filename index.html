@@ -412,7 +412,7 @@
     <div class="security-carousel" role="region" aria-roledescription="carousel" aria-label="Privacy and security information">
     <!-- From Uiverse.io by dovatgabriel - https://uiverse.io/dovatgabriel/polite-wombat-84
          MIT License, Copyright (c) dovatgabriel (Gabriel) -->
-    <div class="help-body" id="securitySlides">
+    <div class="help-body" id="securitySlides" tabindex="0" aria-label="Privacy details" role="group">
       <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>Encrypted before saving</h3><p>Logins, passwords, notes, and settings are encrypted together using AES-256-GCM. Only ciphertext, a random salt, and encryption parameters are saved in local storage or backups. No master password or separate password verifier is stored.</p></div></section>
       <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>Your master password is the key</h3><p>PBKDF2-SHA-256 with 600,000 iterations derives a non-exportable encryption key from your master password and a random 16-byte salt. A fresh 12-byte nonce is used for each save. After derivation, the app clears the master-password field and retains only the key while unlocked.</p></div></section>
       <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>DevTools and memory</h3><p>Saved data is encrypted, but an unlocked vault necessarily has readable secrets in memory. DevTools, malicious extensions, malware, or someone controlling this device can read them. Masking a password is not encryption. Locking clears the interface and releases key and plaintext references; JavaScript cannot guarantee memory erasure.</p></div></section>
@@ -421,9 +421,11 @@
       <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>Lock and clipboard</h3><p>Inactivity and navigation lock the vault. Switching tabs also locks it by default; turn this off in Settings to keep the decrypted session in memory while away. Clipboard clearing is best effort; browsers may block it or keep history. Its timer may clear newer clipboard content, too.</p></div></section>
       <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>Before using it for critical accounts</h3><p>This is a custom, unaudited application, not a professionally audited password manager. Use a mature, independently audited manager for critical credentials. Keep your GitHub account protected with two-factor authentication: anyone who can modify the deployed code can compromise a future unlock.</p></div></section>
     </div>
+    <p id="securityReadHint" class="security-read-hint">Scroll to read more</p>
     <div class="security-navigation">
       <button id="securityPrev" class="btn btn-ghost security-arrow" type="button" aria-label="Previous security card" aria-controls="securitySlides"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>
       <div id="securityDots" class="security-dots" role="group" aria-label="Choose security card"></div>
+      <select id="securityTopic" aria-label="Choose security topic" aria-controls="securitySlides"></select>
       <button id="securityNext" class="btn btn-ghost security-arrow" type="button" aria-label="Next security card" aria-controls="securitySlides"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10 5 7 7-7 7"/></svg></button>
     </div>
     <p id="securityPosition" class="security-position" role="status" aria-live="polite" aria-atomic="true"></p>

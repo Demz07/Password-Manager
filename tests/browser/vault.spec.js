@@ -537,7 +537,7 @@ test('security carousel supports mobile touch swipes without horizontal overflow
   await expect(page.locator('#securityPosition')).toContainText('2 / 7');
   await expect(page.locator('.security-card-content:visible')).toHaveCount(1);
   expect(await page.locator('#helpDialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  for (const dot of await page.locator('.security-dot').all()) {
+  for (const dot of await page.locator('.security-arrow, #securityTopic').all()) {
     const box = await dot.boundingBox();
     expect(box.width).toBeGreaterThanOrEqual(44);
     expect(box.height).toBeGreaterThanOrEqual(44);
@@ -1612,4 +1612,64 @@ test('mobile vault uses a compact header and control toolbar so the first entry 
     await expect(page.locator(`#${id} .mobile-tool-label`)).toBeVisible();
     await expect(page.locator(`#${id} > svg`)).toBeHidden();
   }
+});
+
+test('mobile privacy reader keeps navigation and Close visible with all seven warnings reachable', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('./');
+  await enter(page);
+  for (const [width, height] of [[320, 568], [348, 789], [390, 844], [667, 375]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator('#helpBtn').click();
+    const dialog = page.locator('#helpDialog');
+    const reader = page.locator('#securitySlides');
+    await expect(page.locator('#securityDots')).toBeHidden();
+    await expect(page.locator('#securityTopic option')).toHaveCount(7);
+    await expect(page.locator('#securityTopic')).toHaveCSS('font-size', '16px');
+    await expect(reader).toHaveCSS('scrollbar-width', 'none');
+    for (let index = 0; index < 7; index++) {
+      await page.locator('#securityTopic').selectOption(String(index));
+      await expect(page.locator('#securityPosition')).toContainText(`${index + 1} / 7`);
+      await expect(page.locator('.security-card-content[aria-hidden="false"]')).toHaveCount(1);
+      expect(await reader.evaluate(el => el.scrollTop)).toBe(0);
+      for (const id of ['securityPrev', 'securityNext', 'securityTopic', 'helpCloseBtn']) {
+        await expect(page.locator(`#${id}`)).toBeInViewport({ ratio: 1 });
+        const rect = await page.locator(`#${id}`).boundingBox();
+        expect(rect.height).toBeGreaterThanOrEqual(44);
+        expect(rect.width).toBeGreaterThanOrEqual(44);
+      }
+      const box = await dialog.boundingBox();
+      expect(box.y).toBeGreaterThanOrEqual(10);
+      expect(box.y + box.height).toBeLessThanOrEqual(height - 10);
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+      await reader.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      const readable = await page.locator('.security-card.is-active .security-card-content').evaluate(el => el.getBoundingClientRect().bottom <= document.getElementById('securitySlides').getBoundingClientRect().bottom + 1);
+      expect(readable).toBe(true);
+    }
+    if (width === 348) expect((await new AxeBuilder({ page }).include('#helpDialog').analyze()).violations).toEqual([]);
+    await page.locator('#helpCloseBtn').click();
+    await expect(page.locator('#helpBtn')).toBeFocused();
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.locator('#helpBtn').click();
+  await page.locator('#securityTopic').selectOption('2');
+  await expect(page.locator('#securityReadHint')).toBeVisible();
+  await page.locator('#securitySlides').focus();
+  await page.keyboard.press('PageDown');
+  await expect.poll(() => page.locator('#securitySlides').evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await expect(page.locator('#helpCloseBtn')).toBeInViewport({ ratio: 1 });
+  await page.locator('.security-card.is-active p').evaluate(el => { el.style.fontSize = '24px'; });
+  await expect(page.locator('#securityReadHint')).toBeVisible();
+  await page.locator('#securitySlides').evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(page.locator('#helpCloseBtn')).toBeInViewport({ ratio: 1 });
+  expect(await page.locator('.security-card.is-active .security-card-content').evaluate(el => el.getBoundingClientRect().bottom <= document.getElementById('securitySlides').getBoundingClientRect().bottom + 1)).toBe(true);
+  await page.locator('.security-card.is-active p').evaluate(el => el.style.removeProperty('font-size'));
+  await page.locator('#securityNext').click();
+  await expect(page.locator('#securityTopic')).toHaveValue('3');
+  expect(await page.locator('#securitySlides').evaluate(el => el.scrollTop)).toBe(0);
+  await page.locator('#helpCloseBtn').click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('#helpBtn').click();
+  await expect(page.locator('#securityTopic')).toBeHidden();
+  await expect(page.locator('#securityDots')).toBeVisible();
 });
