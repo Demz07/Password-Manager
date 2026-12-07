@@ -313,6 +313,10 @@ const actionIcons = {
   delete: ['M3 6h18', 'M9 6V3h6v3', 'm5 6 1 15h12l1-15', 'M10 10v7m4-7v7'],
   cards: ['M3 3h18v7H3z', 'M3 14h18v7H3z'],
   list: ['M8 5h13M8 12h13M8 19h13', 'M3 5h.01M3 12h.01M3 19h.01'],
+  generate: ['M14 8a5 5 0 1 1-4-5 5 5 0 0 1 4 5Z', 'm7 12-4 4v5h5v-3h3v-3l2-2', 'M10 7h.01'],
+  import: ['M12 3v12m-4-4 4 4 4-4', 'M4 15v6h16v-6'],
+  export: ['M12 15V3m-4 4 4-4 4 4', 'M4 15v6h16v-6'],
+  settings: ['M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z', 'm9 3 1-1h4l1 1v2l2 1 2-1 2 3-1 2v3l1 2-2 3-2-1-2 1v2l-1 1h-4l-1-1v-2l-2-1-2 1-2-3 1-2v-3L3 8l2-3 2 1 2-1Z'],
 };
 function setIconControl(control, icon, label, context = '', filled = false) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -978,6 +982,12 @@ function focusMasterPassword(pointer) {
 function wire() {
   wireActionTooltips();
   wireEntryDropdowns();
+  for (const [id, icon, label] of [['generatorBtn', 'generate', 'Password generator'], ['passwordImportBtn', 'import', 'Import passwords'], ['exportBtn', 'export', 'Export encrypted backup'], ['settingsBtn', 'settings', 'Vault settings']]) {
+    const button = $(id);
+    button.classList.add('mobile-tool-icon');
+    setIconControl(button, icon, label);
+    button.append(node('span', 'mobile-tool-label', label));
+  }
   for (const [id, view] of [['entryCardsView', 'cards'], ['entryListView', 'list']]) {
     const button = $(id);
     setIconControl(button, view, view === 'cards' ? 'Card view' : 'List view');
