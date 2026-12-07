@@ -148,3 +148,5 @@ Authentication fields reserve a separate area for the eye button so browser auto
 **Vault settings** has separate Preferences, Password, and Danger zone tabs instead of one long form. Arrow keys/Home/End navigate the tabs. Changing sections clears unfinished master-password fields and deletion confirmation. The compact layout removes scrollbar chrome while retaining scrolling if zoom, a keyboard, or a very small window needs it.
 
 **Add entry** and **Edit entry** guide you through Account → Password → Details. Continue validates the current step; Back keeps your draft. Nothing is saved until **Save entry** on the last step. Cancel/Escape or locking discards the draft. Passwords are masked again when you leave the Password step.
+
+The **Privacy & security → Private by design** dialog also hides scrollbar chrome, including inside expanded desktop cards. All seven explanations remain available. Scrolling still works when a small window or larger text needs extra room; nothing is truncated to hide a scrollbar.

@@ -1112,3 +1112,47 @@ test('locking clears every entry step immediately and generator-seeded entries s
   await expect(page.locator('#entryStep0')).toBeVisible();
   await expect(page.locator('#entryPassword')).toHaveValue('');
 });
+
+test('privacy dialog and all seven cards have no scrollbar chrome without clipping their warnings', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('./');
+  await enter(page);
+  for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [320, 568], [667, 375]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator('#helpBtn').click();
+    const dialog = page.locator('#helpDialog');
+    await expect(dialog).toHaveCSS('scrollbar-width', 'none');
+    for (let card = 0; card < 7; card++) {
+      await page.keyboard.press('Home');
+      for (let next = 0; next < card; next++) await page.keyboard.press('ArrowRight');
+      const content = page.locator('.security-card.is-active .security-card-content');
+      await expect(content).toHaveCSS('scrollbar-width', 'none');
+      const sizes = await content.evaluate(el => ({ height: el.clientHeight, fullHeight: el.scrollHeight, width: el.clientWidth, fullWidth: el.scrollWidth }));
+      expect(sizes.fullHeight, `${width}x${height} card ${card + 1} copy is not internally clipped`).toBeLessThanOrEqual(sizes.height + 1);
+      expect(sizes.fullWidth).toBeLessThanOrEqual(sizes.width + 1);
+      if (width >= 900) {
+        await expect(content).toHaveCSS('overflow-y', 'auto');
+        const fits = await dialog.evaluate(el => el.scrollHeight <= el.clientHeight + 1);
+        expect(fits, `${width}x${height} card ${card + 1} dialog fits`).toBe(true);
+      }
+    }
+    await expect(page.locator('.security-card.is-active')).toContainText('unaudited');
+    // Small/zoomed viewports can still scroll to the footer, with no content
+    // removed or overflow hidden just to remove the scrollbar chrome.
+    const scroll = await dialog.evaluate(el => { el.scrollTop = el.scrollHeight; return { top: el.scrollTop, max: el.scrollHeight - el.clientHeight }; });
+    expect(scroll.top).toBe(scroll.max);
+    await page.locator('#helpCloseBtn').click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('#helpBtn')).toBeFocused();
+  }
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.locator('#helpBtn').click();
+  const enlarged = await page.locator('.security-card.is-active .security-card-content').evaluate(el => {
+    el.querySelector('p').style.fontSize = '32px';
+    el.scrollTop = el.scrollHeight;
+    return { top: el.scrollTop, max: el.scrollHeight - el.clientHeight, bar: getComputedStyle(el).scrollbarWidth };
+  });
+  expect(enlarged.max).toBeGreaterThan(0);
+  expect(enlarged.top).toBe(enlarged.max);
+  expect(enlarged.bar).toBe('none');
+});
