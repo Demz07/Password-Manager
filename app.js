@@ -45,7 +45,6 @@ function inspectStorage() {
   return raw;
 }
 function showLocked() {
-  const wasOpen = document.body.dataset.state === 'open';
   cancelPageMotion();
   document.body.dataset.state = 'locked';
   clearTimeout(creationTimer);
@@ -79,11 +78,6 @@ function showLocked() {
   dialGesture = null;
   $('dialControl').classList.remove('turning');
   setDial();
-  // The private page is already hidden and its DOM cleared before this entrance.
-  if (wasOpen && canAnimatePages()) {
-    $('lockScreen').classList.add('page-returning');
-    pageMotionTimer = setTimeout(cancelPageMotion, 360);
-  }
 }
 function clearSecrets() {
   for (const dialog of document.querySelectorAll('dialog')) dialog.close();
@@ -150,19 +144,24 @@ function canAnimatePages() {
 function cancelPageMotion() {
   clearTimeout(pageMotionTimer);
   const screen = $('lockScreen');
-  screen.classList.remove('page-opening', 'page-returning');
+  screen.classList.remove('page-opening');
   screen.hidden = document.body.dataset.state === 'open';
   screen.inert = false;
   screen.removeAttribute('aria-hidden');
   const panel = screen.querySelector('.safe-door');
-  for (const name of ['--door-left', '--door-top', '--door-width', '--door-height']) panel.style.removeProperty(name);
+  for (const name of ['--door-left', '--door-top', '--door-width', '--door-height', '--door-copy-height']) panel.style.removeProperty(name);
   $('vaultScreen').classList.remove('page-entering');
+}
+function measureSafePanel() {
+  const panel = $('lockScreen').querySelector('.safe-door');
+  const rect = panel.getBoundingClientRect();
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height, copyHeight: panel.querySelector('.lock-copy').getBoundingClientRect().height };
 }
 function showUnlocked(panelBounds = null) {
   const animate = canAnimatePages();
   // Animate only the actual cleared safe panel, never the surrounding page or a clone.
   const panel = $('lockScreen').querySelector('.safe-door');
-  const rect = animate ? panelBounds || panel.getBoundingClientRect() : null;
+  const rect = animate ? panelBounds || measureSafePanel() : null;
   cancelPageMotion();
   document.body.dataset.state = 'open';
   $('lockScreen').hidden = !animate;
@@ -174,6 +173,7 @@ function showUnlocked(panelBounds = null) {
     panel.style.setProperty('--door-top', `${rect.top}px`);
     panel.style.setProperty('--door-width', `${rect.width}px`);
     panel.style.setProperty('--door-height', `${rect.height}px`);
+    panel.style.setProperty('--door-copy-height', `${rect.copyHeight}px`);
     screen.classList.add('page-opening');
     $('vaultScreen').classList.add('page-entering');
     pageMotionTimer = setTimeout(cancelPageMotion, 940);
@@ -649,7 +649,7 @@ function wire() {
       data = next;
       expectedRaw = raw;
       const buttonRect = $('setupSubmit').getBoundingClientRect();
-      const panelBounds = $('lockScreen').querySelector('.safe-door').getBoundingClientRect();
+      const panelBounds = measureSafePanel();
       clearSecrets();
       showUnlocked(panelBounds);
       celebrateCreation(buttonRect);
@@ -687,7 +687,7 @@ function wire() {
       pendingImport = null;
       failures = 0;
       retryAfter = 0;
-      const panelBounds = $('lockScreen').querySelector('.safe-door').getBoundingClientRect();
+      const panelBounds = measureSafePanel();
       clearSecrets();
       showUnlocked(panelBounds);
       toast(imported ? 'Encrypted backup restored.' : 'Vault unlocked.');
