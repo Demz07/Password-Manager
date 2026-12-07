@@ -4,7 +4,7 @@ import { createSession, seal, open, parseEnvelope, validateData, generate, safeU
 
 const password = 'random heron walnut orbit 47';
 const sample = () => ({
-  settings: { autoLockSec: 120, clipboardSec: 30 },
+  settings: { autoLockSec: 120, clipboardSec: 30, lockOnHide: true },
   entries: [{ id: 'test-login', site: '<img src=x onerror=alert(1)>', username: 'test@example.invalid', password: 'only-a-test-password-795!', notes: 'recovery note', url: 'https://example.invalid/', favorite: false, createdAt: 1, updatedAt: 1 }],
 });
 
@@ -73,4 +73,27 @@ test('secure generator obeys length and character choices', () => {
   assert.equal(outputs.size, 500);
   assert.match(generate(64, ['0123456789']), /^\d{64}$/);
   assert.throws(() => generate(20, []));
+});
+
+
+test('tab-switch policy defaults securely for older vaults and only accepts booleans', async () => {
+  const legacy = sample();
+  delete legacy.settings.lockOnHide;
+  assert.equal(validateData(legacy).settings.lockOnHide, true);
+  // Emulate an actual pre-preference encrypted backup (seal now normalizes it).
+  const legacySession = await createSession(password);
+  const legacyEnvelope = await seal(sample(), legacySession);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const bytes = new TextEncoder().encode(JSON.stringify(legacy));
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, tagLength: 128 }, legacySession.key, bytes);
+  bytes.fill(0);
+  legacyEnvelope.cipher = { name: 'AES-GCM', iv: encode64(iv), data: encode64(new Uint8Array(cipher)) };
+  assert.equal((await open(legacyEnvelope, password)).data.settings.lockOnHide, true);
+  for (const invalid of [null, 'false', 0, 1, {}, []]) {
+    const bad = sample(); bad.settings.lockOnHide = invalid;
+    assert.throws(() => validateData(bad));
+  }
+  const optedOut = sample(); optedOut.settings.lockOnHide = false;
+  const saved = await seal(optedOut, await createSession(password));
+  assert.equal((await open(saved, password)).data.settings.lockOnHide, false);
 });

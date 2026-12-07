@@ -52,7 +52,7 @@
     </div>
   </header>
 
-  <main id="main">
+  <main id="main" tabindex="-1">
     <noscript><p class="form-error">Vault requires JavaScript for encryption. Enable JavaScript in a trusted browser over HTTPS.</p></noscript>
     <!-- ============ LOCKED / SETUP SCREEN ============ -->
     <section id="lockScreen" class="lock-screen" aria-labelledby="lockTitle">
@@ -186,7 +186,7 @@
 
           <div class="side-block autolock">
             <p>Auto-locks in <strong id="autolockCountdown">—</strong></p>
-            <p class="hint">Locks when this tab is hidden, too.</p>
+            <p id="tabLockHint" class="hint">Locks when you switch tabs.</p>
           </div>
         </aside>
 
@@ -359,6 +359,10 @@
             <option value="60">1 minute</option>
           </select>
         </label>
+        <div class="tab-lock-setting">
+          <label class="check"><input id="settingLockOnHide" type="checkbox" checked aria-describedby="tabLockWarning"><span>Lock when switching tabs</span></label>
+          <p id="tabLockWarning" class="hint">Off keeps your decrypted vault in memory while away. Inactivity and navigation still lock it.</p>
+        </div>
       </section>
       <section id="settingsPassword" role="tabpanel" aria-labelledby="settingsPasswordTab" hidden>
         <h3>Change master password</h3>
@@ -408,7 +412,7 @@
       <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>DevTools and memory</h3><p>Saved data is encrypted, but an unlocked vault necessarily has readable secrets in memory. DevTools, malicious extensions, malware, or someone controlling this device can read them. Masking a password is not encryption. Locking clears the interface and releases key and plaintext references; JavaScript cannot guarantee memory erasure.</p></div></section>
       <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>Local, not synced</h3><p>There are no accounts, analytics, remote scripts, or cloud backups. The app makes no background network requests after its files load. A restrictive content security policy reduces some attack paths; it is not protection from compromised page code or a compromised device. Use a trusted browser and HTTPS.</p></div></section>
       <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>Backups and recovery</h3><p>Clearing browser data, using a different browser profile, or losing this device can lose the vault. Export encrypted backups regularly. A forgotten master password cannot be reset. Someone with a backup can guess passwords offline, so choose a long, unique, random passphrase.</p></div></section>
-      <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>Lock and clipboard</h3><p>The vault locks on inactivity, when hidden, and on navigation. Clipboard clearing is best effort; browsers may block it, and clipboard history may keep copies. Moving to another tab locks this vault. A clipboard timer may clear newer clipboard content, too.</p></div></section>
+      <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>Lock and clipboard</h3><p>Inactivity and navigation lock the vault. Switching tabs also locks it by default; turn this off in Settings to keep the decrypted session in memory while away. Clipboard clearing is best effort; browsers may block it or keep history. Its timer may clear newer clipboard content, too.</p></div></section>
       <section class="security-card" role="group" aria-roledescription="slide"><div class="security-card-content"><h3>Before using it for critical accounts</h3><p>This is a custom, unaudited application, not a professionally audited password manager. Use a mature, independently audited manager for critical credentials. Keep your GitHub account protected with two-factor authentication: anyone who can modify the deployed code can compromise a future unlock.</p></div></section>
     </div>
     <div class="security-navigation">

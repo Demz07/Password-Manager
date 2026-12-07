@@ -10,7 +10,7 @@ A browser-local password manager built for GitHub Pages. A draggable silver comb
 - Add, edit, delete, search, sort, and favorite logins; optional URLs and notes.
 - Generate random passwords, copy usernames/passwords, and temporarily reveal secrets.
 - Flag short/easily patterned and reused passwords (a heuristic, not a breach check).
-- Auto-lock after inactivity (2 minutes by default), immediately when the tab is hidden, and on navigation.
+- Auto-lock after inactivity (2 minutes by default), on navigation, and by default when the tab is hidden. An encrypted preference can keep the current session unlocked across tab switches until inactivity expires.
 - Export and restore **encrypted-only** JSON backups. Restores are validated and decrypted before replacing existing data.
 - Change the master password with a new salt and key.
 - Fail closed on damaged/unavailable storage; failed saves do not mutate the saved vault.
@@ -150,3 +150,10 @@ Authentication fields reserve a separate area for the eye button so browser auto
 **Add entry** and **Edit entry** guide you through Account → Password → Details. Continue validates the current step; Back keeps your draft. Nothing is saved until **Save entry** on the last step. Cancel/Escape or locking discards the draft. Passwords are masked again when you leave the Password step.
 
 The **Privacy & security → Private by design** dialog also hides scrollbar chrome, including inside expanded desktop cards. All seven explanations remain available. Scrolling still works when a small window or larger text needs extra room; nothing is truncated to hide a scrollbar.
+
+
+### Tab switching and a stationary header
+
+In **Vault settings → Preferences**, **Lock when switching tabs** is on by default. Turn it off and save to keep the current unlocked session when using another tab/app. This retains the decrypted vault and key in memory while away; use it only on a trusted device. It does **not** save the master password, automatically unlock a locked vault, or restore a session after reload. Inactivity, manual locking, navigation/pagehide, and cross-tab storage changes still lock. Expiry is checked when a tab returns and before pending writes commit, even if background timers were suspended. Older vaults/backups without the preference retain the secure default.
+
+While unlocked, the header stays at the top and only the vault's main region scrolls. The footer stays outside that scroll region, the header height can adapt without overlap, and the locked safe retains its existing responsive page layout.

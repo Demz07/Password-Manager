@@ -1156,3 +1156,143 @@ test('privacy dialog and all seven cards have no scrollbar chrome without clippi
   expect(enlarged.top).toBe(enlarged.max);
   expect(enlarged.bar).toBe('none');
 });
+
+async function visibility(page, hidden) {
+  await page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+async function stayUnlockedAcrossTabs(page) {
+  await page.locator('#settingsBtn').click();
+  await expect(page.locator('#settingLockOnHide')).toBeChecked();
+  await page.locator('#settingLockOnHide').uncheck();
+  await page.locator('#settingAutolock').selectOption('30');
+  await page.locator('#settingsSaveBtn').click();
+  await expect(page.locator('#settingsOk')).toHaveText('Preferences saved.');
+  await page.locator('#settingsCloseBtn').click();
+}
+
+test('tab-switch preference is encrypted and persistent, keeps only the current session, and can be re-enabled', async ({ page }) => {
+  await create(page);
+  await stayUnlockedAcrossTabs(page);
+  expect(await raw(page)).not.toContain('lockOnHide');
+  await expect(page.locator('#tabLockHint')).toContainText('Stays unlocked');
+  await visibility(page, true);
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'open');
+  await visibility(page, false);
+  await expect(page.locator('#vaultScreen')).toBeVisible();
+  await page.reload();
+  await enter(page);
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  await unlock(page);
+  await page.locator('#settingsBtn').click();
+  await expect(page.locator('#settingLockOnHide')).not.toBeChecked();
+  await page.locator('#settingLockOnHide').check();
+  await page.locator('#settingsSaveBtn').click();
+  await expect(page.locator('#settingsOk')).toBeVisible();
+  await page.locator('#settingsCloseBtn').click();
+  await visibility(page, true);
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  await visibility(page, false);
+  await expect(page.locator('#lockScreen')).toBeVisible();
+});
+
+test('staying unlocked across tabs never bypasses inactivity expiry, manual lock, navigation or storage invalidation', async ({ page }) => {
+  await create(page);
+  await stayUnlockedAcrossTabs(page);
+  await page.clock.install();
+  await page.locator('#searchInput').click();
+  await visibility(page, true);
+  // Simulate suspended timers: wall clock moves without running timer callbacks.
+  await page.clock.setSystemTime(Date.now() + 60000);
+  await visibility(page, false);
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  await unlock(page);
+  await page.locator('#lockState').click();
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  await unlock(page);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  await unlock(page);
+  await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'vault.v1' })));
+  await expect(page.locator('#lockScreen')).toBeVisible();
+});
+
+test('a failed tab-switch preference save keeps the secure policy and previous ciphertext', async ({ page }) => {
+  await create(page);
+  const before = await raw(page);
+  await page.locator('#settingsBtn').click();
+  await page.locator('#settingLockOnHide').uncheck();
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); }; });
+  await page.locator('#settingsSaveBtn').click();
+  await expect(page.locator('#settingsError')).toContainText('could not save');
+  expect(await raw(page)).toBe(before);
+  await visibility(page, true);
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  await expect(page.locator('#settingsDialog')).toBeHidden();
+});
+
+test('unlocked header stays at the top while only the manager scrolls on desktop and phone', async ({ page }) => {
+  await create(page);
+  await page.locator('#passwordImportBtn').click();
+  await page.locator('#passwordImportFormat').selectOption('json');
+  await page.locator('#passwordImportText').fill(JSON.stringify(Array.from({ length: 24 }, (_, index) => ({ site: `Synthetic account ${index + 1}`, password: secret }))));
+  await page.locator('#passwordImportPreviewBtn').click();
+  await page.locator('#passwordImportSave').click();
+  await expect(page.locator('#passwordImportDialog')).toBeHidden();
+  await expect(page.locator('.entry')).toHaveCount(24);
+  for (const [width, height] of [[1440, 900], [390, 844], [320, 568], [667, 375]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator('#main').evaluate(el => { el.scrollTop = 0; });
+    const before = await page.locator('.topbar').boundingBox();
+    const main = await page.locator('#main').boundingBox();
+    expect(main.y).toBeGreaterThanOrEqual(before.height - 1);
+    await page.mouse.move(main.x + main.width / 2, main.y + Math.min(60, main.height / 2));
+    await page.mouse.wheel(0, 1000);
+    await expect.poll(() => page.locator('#main').evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    const after = await page.locator('.topbar').boundingBox();
+    expect(after.y).toBe(0);
+    expect(after.height).toBe(before.height);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(page.locator('#lockState')).toBeInViewport();
+    await expect(page.locator('#helpBtn')).toBeInViewport();
+    await page.locator('#helpBtn').click();
+    await expect(page.locator('#helpDialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.locator('#main').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect(page.locator('.entry').last()).toBeInViewport();
+  }
+  await page.locator('#lockState').click();
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  await expect(page.locator('body')).toHaveCSS('overflow-y', 'visible');
+});
+
+test('expired background sessions cannot complete pending encrypted saves when tab locking is off', async ({ page }) => {
+  await create(page);
+  await stayUnlockedAcrossTabs(page);
+  const before = await raw(page);
+  await page.clock.install();
+  await page.locator('#newEntryBtn').click();
+  await page.locator('#entrySite').fill('Expired background draft');
+  await page.locator('#entryNextBtn').click();
+  await page.locator('#entryPassword').fill(secret);
+  await page.locator('#entryNextBtn').click();
+  await page.evaluate(() => {
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    crypto.subtle.encrypt = async (...args) => {
+      await new Promise(resolve => { window.releaseBackgroundSave = resolve; });
+      return encrypt(...args);
+    };
+  });
+  await page.locator('#entrySaveBtn').click();
+  await expect(page.locator('#entrySaveBtn')).toBeDisabled();
+  await visibility(page, true);
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'open');
+  await page.clock.setSystemTime(Date.now() + 60000);
+  await page.evaluate(() => window.releaseBackgroundSave());
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  expect(await raw(page)).toBe(before);
+  await expect(page.locator('#entryPassword')).toHaveValue('');
+});
