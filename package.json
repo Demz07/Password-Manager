@@ -9,7 +9,10 @@
     "build": "node scripts/build.js",
     "test": "node --test tests/crypto.test.js tests/password-import.test.js",
     "test:e2e": "playwright test",
-    "check": "node --check app.js && node --check intro.js && node --check password-import.js && node --check crypto.js && npm test"
+    "check": "node --check app.js && node --check intro.js && node --check password-import.js && node --check crypto.js && node --check gateway-client.js && node --check server/server.js && node --check server/setup.js && npm test && npm run test:server",
+    "start": "node server/server.js",
+    "server:setup": "node server/setup.js",
+    "test:server": "node --test tests/server/*.test.js"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

@@ -1022,3 +1022,7 @@ body[data-state="open"] #main::-webkit-scrollbar { display: none; }
   #helpDialog .security-read-hint { display: block; flex: none; visibility: hidden; margin: 6px 0 0; min-height: 16px; color: var(--muted); font-size: 11px; line-height: 1.4; text-align: center; }
   #helpDialog[data-more-to-read="true"] .security-read-hint { visibility: visible; }
 }
+
+/* Only the backend deployment adds a server sign-out action. */
+body[data-gateway="true"] .site-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.gateway-signout { flex: none; min-height: 44px; padding: 8px 12px; font-size: 12px; }

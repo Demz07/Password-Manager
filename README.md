@@ -1,6 +1,6 @@
 # Vault
 
-A browser-local password manager built for GitHub Pages. A draggable silver combination dial opens into a searchable credential drawer, framed like a physical safe. No backend, accounts, analytics, remote fonts, or runtime dependencies.
+A browser-local password manager built for GitHub Pages. A draggable silver combination dial opens into a searchable credential drawer, framed like a physical safe. The local-only variant has no backend, accounts, analytics, remote fonts, or runtime dependencies. An optional single-owner production gateway adds server-verified two-factor access without uploading the vault.
 
 **Important:** this is a custom, unaudited password manager. For critical credentials, prefer a mature, independently audited manager. No web app can make readable passwords invisible to DevTools **while unlocked**. Encryption protects saved data, not a device or browser that someone else controls.
 
@@ -16,6 +16,14 @@ A browser-local password manager built for GitHub Pages. A draggable silver comb
 - Fail closed on damaged/unavailable storage; failed saves do not mutate the saved vault.
 - Serialize writes between tabs using Web Locks and invalidate stale unlocked sessions.
 - Responsive layout, visible keyboard focus, native modal dialogs, reduced-motion support, and locally hosted fonts.
+
+## Production with server-verified 2FA
+
+For the dedicated-domain/backend deployment, follow **[the production runbook](deploy/README.md)**. It includes a Node gateway, Caddy automatic HTTPS, server sign-in password + authenticator-app TOTP, single-use recovery codes, persistent throttling, secure short-lived cookies, CSRF defenses, HTTP security headers, private enrollment/rotation, durable SQLite, container isolation, and backup/restore procedures. Server secrets and databases are excluded from Git and static builds. No npm runtime dependencies are added.
+
+**Boundary:** this is a single-owner access gateway, not cloud vault storage or multi-user authentication. The master password and entries stay in the browser. Server 2FA protects hosted access; it does **not** add a second encryption factor to a copied local vault or exported backup, protect an unlocked compromised device, or replace an independent audit. The server sign-in password must be different from the vault master password. TOTP can be phished. Production readiness requires the runbook's real-host TLS, image scanning/pinning, recovery and operational checks; those cannot be inferred from automated tests.
+
+`npm run check` includes backend/security and real HTTPS browser integration tests (OpenSSL and Python 3 required in development/CI); CI tests Node 22/24, audits dependencies, and builds the production container. Deployments stay **manual-only**. Do not host the backend variant on Pages or serve static app files publicly beside the gateway.
 
 ## Deploy to GitHub Pages
 

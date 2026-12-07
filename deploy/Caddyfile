@@ -1,0 +1,14 @@
+{
+  admin off
+  # No access logs: do not record auth cookies, form bodies or secrets.
+}
+{$VAULT_DOMAIN} {
+  # Automatic TLS + HTTP redirect; public DNS and TCP 80/443 are required.
+  request_body {
+    max_size 4KB
+  }
+  reverse_proxy vault:3000 {
+    # Preserve the public host; the gateway checks VAULT_ORIGIN strictly.
+    header_up Host {host}
+  }
+}
