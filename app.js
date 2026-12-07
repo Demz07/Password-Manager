@@ -19,6 +19,7 @@ let entryView = 'cards';
 let tooltipAnchor = null;
 let tooltipTimer;
 let tooltipDismissed = false;
+let openEntryDropdown = null;
 let failures = 0;
 let retryAfter = 0;
 let idleDeadline = 0;
@@ -88,6 +89,7 @@ function showLocked() {
   setDial();
 }
 function clearSecrets() {
+  closeEntryDropdown();
   hideActionTooltip();
   resetPasswordImport();
   showEntryStep(0, false);
@@ -153,6 +155,7 @@ function updateCountdown() {
 // Freeze entrance modality for this opening. Global input modality changes on
 // every keystroke/click and must not restart a dialog or backdrop animation.
 function openModal(dialog) {
+  closeEntryDropdown();
   hideActionTooltip();
   if (dialog.open) return;
   dialog.dataset.entrance = document.body.dataset.input === 'pointer' ? 'pointer' : 'keyboard';
@@ -332,6 +335,7 @@ function hideActionTooltip() {
     else tooltipAnchor.removeAttribute('aria-describedby');
   }
   tooltipAnchor = null;
+  if ($('actionTooltip').hidePopover && $('actionTooltip').matches(':popover-open')) $('actionTooltip').hidePopover();
   $('actionTooltip').hidden = true;
   $('actionTooltip').textContent = '';
 }
@@ -339,16 +343,24 @@ function showActionTooltip(anchor) {
   hideActionTooltip();
   if (tooltipDismissed || !anchor.isConnected || !data) return;
   const rect = anchor.getBoundingClientRect();
-  const region = $('main').getBoundingClientRect();
+  const region = anchor.closest('.entry-extra-actions') ? { top: 0, bottom: innerHeight } : $('main').getBoundingClientRect();
   if (rect.bottom <= region.top || rect.top >= region.bottom || rect.right <= 0 || rect.left >= innerWidth) return;
   tooltipAnchor = anchor;
   const tip = $('actionTooltip');
   tip.textContent = anchor.dataset.tooltip;
   anchor.setAttribute('aria-describedby', `${anchor.getAttribute('aria-describedby') || ''} actionTooltip`.trim());
   tip.hidden = false;
+  if (tip.showPopover && !tip.matches(':popover-open')) tip.showPopover();
+  else if (!tip.showPopover) tip.removeAttribute('popover');
   const box = tip.getBoundingClientRect();
-  tip.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, rect.left + (rect.width - box.width) / 2))}px`;
-  tip.style.top = `${rect.top - box.height - 8 >= 8 ? rect.top - box.height - 8 : Math.min(innerHeight - box.height - 8, rect.bottom + 8)}px`;
+  if (anchor.closest('.entry-extra-actions')) {
+    const left = rect.left - box.width - 10 >= 8 ? rect.left - box.width - 10 : rect.right + 10;
+    tip.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, left))}px`;
+    tip.style.top = `${Math.max(8, Math.min(innerHeight - box.height - 8, rect.top + (rect.height - box.height) / 2))}px`;
+  } else {
+    tip.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, rect.left + (rect.width - box.width) / 2))}px`;
+    tip.style.top = `${rect.top - box.height - 8 >= 8 ? rect.top - box.height - 8 : Math.min(innerHeight - box.height - 8, rect.bottom + 8)}px`;
+  }
 }
 function wireActionTooltips() {
   let touch = false;
@@ -397,6 +409,87 @@ function wireActionTooltips() {
   }, { capture: true, passive: true });
   window.addEventListener('resize', hideActionTooltip, { passive: true });
 }
+function closeEntryDropdown(restoreFocus = false) {
+  const menu = openEntryDropdown;
+  if (!menu) return;
+  openEntryDropdown = null;
+  const trigger = menu.parentElement.querySelector('.entry-more-toggle');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (menu.hidePopover && menu.matches(':popover-open')) menu.hidePopover();
+  menu.hidden = true;
+  hideActionTooltip();
+  if (restoreFocus && trigger.isConnected) trigger.focus({ preventScroll: true });
+}
+function showEntryDropdown(trigger, focus = null) {
+  closeEntryDropdown();
+  hideActionTooltip();
+  if (!data) return;
+  const menu = trigger.parentElement.querySelector('.entry-extra-actions');
+  openEntryDropdown = menu;
+  menu.hidden = false;
+  // Top layer avoids clipping by the independently scrolling manager.
+  // Fixed-position fallback retains the same non-modal disclosure behavior.
+  if (menu.showPopover) menu.showPopover();
+  else menu.removeAttribute('popover');
+  trigger.setAttribute('aria-expanded', 'true');
+  const rect = trigger.getBoundingClientRect();
+  const box = menu.getBoundingClientRect();
+  menu.dataset.anchorTop = String(rect.top);
+  menu.dataset.anchorLeft = String(rect.left);
+  const below = innerHeight - rect.bottom - 8;
+  const above = rect.top - 8;
+  menu.dataset.side = below >= box.height || below >= above ? 'below' : 'above';
+  menu.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, rect.right - box.width))}px`;
+  menu.style.top = `${Math.max(8, Math.min(innerHeight - box.height - 8, menu.dataset.side === 'below' ? rect.bottom + 6 : rect.top - box.height - 6))}px`;
+  if (focus) {
+    const items = menu.querySelectorAll('button');
+    items[focus === 'last' ? items.length - 1 : 0].focus({ preventScroll: true });
+  }
+}
+function wireEntryDropdowns() {
+  $('entryList').addEventListener('click', event => {
+    const trigger = event.target.closest('.entry-more-toggle');
+    if (!trigger) return;
+    if (trigger.getAttribute('aria-expanded') === 'true') closeEntryDropdown();
+    else showEntryDropdown(trigger, document.body.dataset.input === 'keyboard' ? 'first' : null);
+  });
+  document.addEventListener('pointerdown', event => {
+    if (openEntryDropdown && !openEntryDropdown.parentElement.contains(event.target) && !event.target.closest('#actionTooltip')) closeEntryDropdown();
+  }, { passive: true });
+  document.addEventListener('focusin', event => {
+    if (openEntryDropdown && !openEntryDropdown.parentElement.contains(event.target)) closeEntryDropdown();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && openEntryDropdown) {
+      event.preventDefault();
+      closeEntryDropdown(true);
+      return;
+    }
+    const trigger = event.target.closest('.entry-more-toggle');
+    if (trigger && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      showEntryDropdown(trigger, event.key === 'ArrowUp' ? 'last' : 'first');
+      return;
+    }
+    if (!openEntryDropdown?.contains(event.target)) return;
+    const items = [...openEntryDropdown.querySelectorAll('button')];
+    const index = items.indexOf(document.activeElement);
+    let next;
+    if (event.key === 'ArrowDown') next = (index + 1) % items.length;
+    if (event.key === 'ArrowUp') next = (index + items.length - 1) % items.length;
+    if (event.key === 'Home') next = 0;
+    if (event.key === 'End') next = items.length - 1;
+    if (next !== undefined) { event.preventDefault(); items[next].focus({ preventScroll: true }); }
+  });
+  document.addEventListener('scroll', event => {
+    if (!openEntryDropdown || openEntryDropdown.contains(event.target)) return;
+    const anchor = openEntryDropdown.parentElement.querySelector('.entry-more-toggle').getBoundingClientRect();
+    // A focus-triggered scroll event may arrive after opening; if the anchor
+    // has not moved since positioning, the dropdown is already in the right place.
+    if (Math.abs(anchor.top - Number(openEntryDropdown.dataset.anchorTop)) > .5 || Math.abs(anchor.left - Number(openEntryDropdown.dataset.anchorLeft)) > .5) closeEntryDropdown(openEntryDropdown.contains(document.activeElement));
+  }, { capture: true, passive: true });
+  window.addEventListener('resize', () => closeEntryDropdown(), { passive: true });
+}
 function render() {
   hideActionTooltip();
   if (data) $('tabLockHint').textContent = data.settings.lockOnHide !== false ? 'Locks when you switch tabs.' : 'Stays unlocked across tabs until inactivity lock.';
@@ -404,7 +497,7 @@ function render() {
   const focusedId = focusedRow?.dataset.id;
   const focusedAction = document.activeElement?.dataset.action;
   const focusedMore = document.activeElement?.classList.contains('entry-more-toggle');
-  const expandedIds = new Set([...document.querySelectorAll('.entry-more[open]')].map(details => details.closest('.entry').dataset.id));
+  closeEntryDropdown();
   for (const timer of reveals.values()) clearTimeout(timer);
   reveals.clear();
   const list = $('entryList');
@@ -445,11 +538,18 @@ function render() {
       main.append(details);
     }
     const actions = node('div', 'entry-actions');
-    const more = node('details', 'entry-more');
-    more.open = expandedIds.has(entry.id);
-    const toggle = node('summary', 'btn btn-ghost btn-sm icon-btn entry-more-toggle');
+    const more = node('div', 'entry-more');
+    const toggle = node('button', 'btn btn-ghost btn-sm icon-btn entry-more-toggle');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-controls', `entryActions-${entry.id}`);
     setIconControl(toggle, 'more', 'More actions', entry.site);
     const extra = node('div', 'entry-extra-actions');
+    extra.id = `entryActions-${entry.id}`;
+    extra.hidden = true;
+    extra.setAttribute('popover', 'manual');
+    extra.setAttribute('role', 'group');
+    extra.setAttribute('aria-label', `More actions: ${entry.site}`);
     more.append(toggle, extra);
     const buttons = [['copy-password', 'Copy password', 'copy'], ['reveal', 'Show password', 'eye'], ['edit', 'Edit entry', 'edit'], ['copy-username', 'Copy username', 'user']];
     if (entry.url) buttons.push(['visit', 'Open website', 'visit']);
@@ -877,6 +977,7 @@ function focusMasterPassword(pointer) {
 
 function wire() {
   wireActionTooltips();
+  wireEntryDropdowns();
   for (const [id, view] of [['entryCardsView', 'cards'], ['entryListView', 'list']]) {
     const button = $(id);
     setIconControl(button, view, view === 'cards' ? 'Card view' : 'List view');
@@ -905,15 +1006,6 @@ function wire() {
   for (const [formId, errorId] of [['setupForm', 'setupError'], ['unlockForm', 'unlockError'], ['entryForm', 'entryError'], ['settingsForm', 'settingsError'], ['passwordImportForm', 'passwordImportError']]) {
     for (const input of $(formId).querySelectorAll('input:not([type="hidden"]), textarea, select')) input.setAttribute('aria-describedby', `${input.getAttribute('aria-describedby') || ''} ${errorId}`.trim());
   }
-  document.addEventListener('toggle', event => {
-    if (!event.target.matches('.entry-more') || !event.target.open) return;
-    for (const details of document.querySelectorAll('.entry-more[open]')) if (details !== event.target) details.open = false;
-  }, true);
-  document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
-    const openMore = document.querySelector('.entry-more[open]');
-    if (openMore) { openMore.open = false; openMore.querySelector('summary').focus(); }
-  });
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', event => {
     if (event.matches) { $('creationFeedback').hidden = true; cancelPageMotion(); }
   });
@@ -1087,6 +1179,7 @@ function wire() {
     const entry = data.entries.find(item => item.id === row.dataset.id);
     if (!entry) return;
     const action = button.dataset.action;
+    if (button.closest('.entry-extra-actions')) closeEntryDropdown(true);
     if (action === 'reveal') {
       const hide = () => {
         row.querySelector('code').textContent = '••••••••••••';
@@ -1237,6 +1330,7 @@ function wire() {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      closeEntryDropdown();
       hideActionTooltip();
       // Locked or authenticating sessions must still invalidate pending work.
       if (!data || data.settings.lockOnHide !== false) lock(data ? 'Vault locked when the tab was hidden.' : '');

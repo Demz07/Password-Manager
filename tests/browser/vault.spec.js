@@ -279,7 +279,7 @@ test('revealed passwords auto-hide and the ledger passes automated accessibility
   await expect(page.locator('.entry code')).not.toHaveText(secret);
 });
 
-test('entry actions disclose progressively, preserve keyboard focus, and meet touch target size', async ({ page }) => {
+test('entry action dropdown restores trigger focus after selection and meets touch target size', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await create(page); await add(page);
   await expect(page.locator('[data-action="copy-username"]')).not.toBeVisible();
@@ -289,9 +289,9 @@ test('entry actions disclose progressively, preserve keyboard focus, and meet to
   await page.locator('[data-action="favorite"]').focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#statFav')).toHaveText('1');
-  await expect(page.locator('[data-action="favorite"]')).toBeFocused();
+  await expect(page.locator('.entry-more-toggle')).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.entry-more')).not.toHaveAttribute('open');
+  await expect(page.locator('.entry-more-toggle')).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.entry-more-toggle')).toBeFocused();
   const sizes = await page.locator('button:visible, summary:visible').evaluateAll(elements => elements.map(el => {
     const rect = el.getBoundingClientRect();
@@ -1333,8 +1333,11 @@ test('entry tools are icon-only, tooltips support pointer/keyboard and Escape, r
   await page.locator('[data-action="favorite"]').focus();
   await expect(tip).toHaveText('Add favorite');
   await page.keyboard.press('Enter');
-  await expect(page.locator('[data-action="favorite"]')).toBeFocused();
+  await expect(page.locator('.entry-more-toggle')).toBeFocused();
   await expect(page.locator('[data-action="favorite"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.entry-extra-actions')).toBeHidden();
+  await page.keyboard.press('Enter');
+  await page.locator('[data-action="favorite"]').focus();
   await expect(tip).toHaveText('Remove favorite');
   await page.keyboard.press('Escape');
   await expect(tip).toBeHidden();
@@ -1377,10 +1380,24 @@ test('icon targets and viewport tooltips fit both displays on small screens and 
     await page.setViewportSize({ width, height });
     for (const view of ['entryCardsView', 'entryListView']) {
       await page.locator(`#${view}`).click();
-      await page.locator('.entry-more-toggle').click();
-      for (const control of await page.locator('.entry-actions .icon-btn, .entry-display .icon-btn').all()) {
+
+      for (const control of await page.locator('.entry-actions > .icon-btn, .entry-more-toggle, .entry-display .icon-btn').all()) {
         await page.keyboard.press('Shift');
         await page.locator('#lockState').focus();
+        await control.focus();
+        await expect(page.locator('#actionTooltip')).toBeVisible();
+        const rect = await control.boundingBox();
+        expect(rect.width).toBeGreaterThanOrEqual(44);
+        expect(rect.height).toBeGreaterThanOrEqual(44);
+        const tip = await page.locator('#actionTooltip').boundingBox();
+        expect(tip.x).toBeGreaterThanOrEqual(0);
+        expect(tip.x + tip.width).toBeLessThanOrEqual(width);
+        expect(tip.y).toBeGreaterThanOrEqual(0);
+        expect(tip.y + tip.height).toBeLessThanOrEqual(height);
+      }
+      await page.locator('.entry-more-toggle').focus();
+      await page.keyboard.press('ArrowDown');
+      for (const control of await page.locator('.entry-extra-actions .icon-btn').all()) {
         await control.focus();
         await expect(page.locator('#actionTooltip')).toBeVisible();
         const rect = await control.boundingBox();
@@ -1430,8 +1447,10 @@ test('list-view icon controls still copy, open safe websites and confirm before 
   await page.locator('.entry-more-toggle').click();
   await page.locator('[data-action="copy-username"]').click();
   await expect.poll(() => page.evaluate(() => window.syntheticCopied)).toBe('synthetic@example.invalid');
+  await page.locator('.entry-more-toggle').click();
   await page.locator('[data-action="visit"]').click();
   expect(await page.evaluate(() => window.syntheticVisit)).toEqual(['https://example.invalid/', '_blank', 'noopener,noreferrer']);
+  await page.locator('.entry-more-toggle').click();
   await page.locator('[data-action="delete"]').click();
   await expect(page.locator('#confirmTitle')).toHaveText('Delete this entry?');
   await expect(page.locator('#actionTooltip')).toBeHidden();
@@ -1452,4 +1471,95 @@ test('touch users can switch display and reveal/remask using icon controls witho
   await expect(page.locator('#actionTooltip')).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await context.close();
+});
+
+test('More dropdown floats without resizing entries and supports keyboard/outside dismissal in both views', async ({ page }) => {
+  await create(page); await add(page, 'Dropdown one'); await add(page, 'Dropdown two');
+  for (const view of ['entryCardsView', 'entryListView']) {
+    await page.locator(`#${view}`).click();
+    const row = page.locator('.entry').first();
+    const trigger = row.locator('.entry-more-toggle');
+    const menu = row.locator('.entry-extra-actions');
+    const before = await row.boundingBox();
+    const nextBefore = await page.locator('.entry').nth(1).boundingBox();
+    await trigger.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('button').first()).toBeFocused();
+    await expect(menu).toHaveCSS('position', 'fixed');
+    expect((await row.boundingBox()).height).toBe(before.height);
+    expect((await page.locator('.entry').nth(1).boundingBox()).y).toBe(nextBefore.y);
+    await page.keyboard.press('End');
+    await expect(menu.locator('button').last()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.locator('button').first()).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(menu.locator('button').last()).toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(menu.locator('button').first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('ArrowUp');
+    await expect(menu.locator('button').last()).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(menu).toBeHidden();
+    await trigger.click();
+    await page.locator('.ledger-head h2').click();
+    await expect(menu).toBeHidden();
+    await trigger.click();
+    await page.locator('.entry').nth(1).locator('.entry-more-toggle').click();
+    await expect(menu).toBeHidden();
+    await expect(page.locator('.entry-extra-actions:visible')).toHaveCount(1);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.keyboard.press('Escape');
+  }
+});
+
+test('More dropdown stays within the viewport and flips above low triggers without changing layout', async ({ page }) => {
+  await create(page); await add(page);
+  for (const [width, height] of [[1440, 900], [390, 844], [320, 568], [667, 375]]) {
+    await page.setViewportSize({ width, height });
+    const trigger = page.locator('.entry-more-toggle');
+    await trigger.scrollIntoViewIfNeeded();
+    const before = await page.locator('.entry').boundingBox();
+    await trigger.click();
+    const menu = page.locator('.entry-extra-actions');
+    await expect(menu).toBeVisible();
+    const box = await menu.boundingBox();
+    const anchor = await trigger.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(8);
+    expect(box.x + box.width).toBeLessThanOrEqual(width - 7);
+    expect(box.y).toBeGreaterThanOrEqual(8);
+    expect(box.y + box.height).toBeLessThanOrEqual(height - 7);
+    if (height - anchor.y - anchor.height < box.height + 8 && anchor.y > box.height + 8) await expect(menu).toHaveAttribute('data-side', 'above');
+    expect((await page.locator('.entry').boundingBox()).height).toBe(before.height);
+    const moved = await page.locator('#main').evaluate(el => { const old = el.scrollTop; el.scrollTop = old ? old - 1 : old + 1; return el.scrollTop !== old; });
+    if (moved) await expect(menu).toBeHidden();
+    else await page.keyboard.press('Escape');
+    await trigger.click();
+    await page.setViewportSize({ width: width + 1, height });
+    await expect(menu).toBeHidden();
+  }
+  await page.locator('.entry-more-toggle').click();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await expect(page.locator('.entry-extra-actions')).toHaveCount(0);
+  await expect(page.locator('#actionTooltip')).toBeHidden();
+  await expect(page.locator('#lockScreen')).toBeVisible();
+});
+
+test('More dropdown fixed fallback still opens, acts, and closes when Popover API is unavailable', async ({ page }) => {
+  await page.addInitScript(() => { HTMLElement.prototype.showPopover = undefined; HTMLElement.prototype.hidePopover = undefined; });
+  await create(page); await add(page);
+  await page.locator('.entry-more-toggle').click();
+  await expect(page.locator('.entry-extra-actions')).toBeVisible();
+  await page.locator('[data-action="favorite"]').click();
+  await expect(page.locator('#statFav')).toHaveText('1');
+  await expect(page.locator('.entry-extra-actions')).toBeHidden();
+  await expect(page.locator('.entry-more-toggle')).toBeFocused();
+  await page.locator('.entry-more-toggle').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.entry-extra-actions')).toBeHidden();
 });
