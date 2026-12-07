@@ -142,6 +142,14 @@ function updateCountdown() {
   $('autolockCountdown').textContent = `${remaining}s`;
   if (!remaining) lock('Vault auto-locked.');
 }
+// Freeze entrance modality for this opening. Global input modality changes on
+// every keystroke/click and must not restart a dialog or backdrop animation.
+function openModal(dialog) {
+  if (dialog.open) return;
+  dialog.dataset.entrance = document.body.dataset.input === 'pointer' ? 'pointer' : 'keyboard';
+  dialog.classList.remove('instant-close');
+  dialog.showModal();
+}
 function canAnimatePages() {
   return document.body.dataset.input === 'pointer' && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
@@ -366,7 +374,7 @@ function confirmAction(title, text, fn) {
   $('confirmTitle').textContent = title;
   $('confirmText').textContent = text;
   confirmFn = fn;
-  $('confirmDialog').showModal();
+  openModal($('confirmDialog'));
 }
 function openEditor(entry = null) {
   if (!data) return;
@@ -380,7 +388,7 @@ function openEditor(entry = null) {
   $('entryRevealBtn').setAttribute('aria-pressed', 'false');
   paintMeter('entryMeterBar', 'entryMeterText', $('entryPassword').value);
   error('entryError');
-  $('entryDialog').showModal();
+  openModal($('entryDialog'));
 }
 function generateOutput() {
   const sets = [];
@@ -613,7 +621,7 @@ function uniqueImport(entries) {
 }
 function wirePasswordImport() {
   const dialog = $('passwordImportDialog');
-  $('passwordImportBtn').addEventListener('click', () => { if (!data || busy) return; resetPasswordImport(); dialog.showModal(); });
+  $('passwordImportBtn').addEventListener('click', () => { if (!data || busy) return; resetPasswordImport(); openModal(dialog); });
   $('passwordImportCancel').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', resetPasswordImport);
   for (const id of ['passwordImportText', 'passwordImportFormat', 'passwordImportSkip']) $(id).addEventListener('input', () => { discardPasswordPreview(); error('passwordImportError'); });
@@ -806,7 +814,7 @@ function wire() {
     else focusMasterPassword(event.detail !== 0);
   });
   const resetSecurityCarousel = wireSecurityCarousel();
-  $('helpBtn').addEventListener('click', () => { resetSecurityCarousel(); $('helpDialog').showModal(); });
+  $('helpBtn').addEventListener('click', () => { resetSecurityCarousel(); openModal($('helpDialog')); });
   $('helpCloseBtn').addEventListener('click', () => $('helpDialog').close());
   $('importBtn').addEventListener('click', () => $('importFile').click());
   $('cancelImportBtn').addEventListener('click', () => { pendingImport = null; $('unlockPassword').value = ''; showLocked(); });
@@ -918,7 +926,7 @@ function wire() {
     }));
   });
   for (const id of ['searchInput', 'filterSelect', 'sortSelect']) $(id).addEventListener('input', render);
-  $('generatorBtn').addEventListener('click', () => { generateOutput(); $('generatorDialog').showModal(); });
+  $('generatorBtn').addEventListener('click', () => { generateOutput(); openModal($('generatorDialog')); });
   for (const id of ['genLength', 'genUpper', 'genLower', 'genDigits', 'genSymbols']) $(id).addEventListener('input', generateOutput);
   $('genRegenBtn').addEventListener('click', generateOutput);
   $('genCopyBtn').addEventListener('click', () => task(null, () => copy($('genOutput').value, 'Generated password')));
@@ -943,7 +951,7 @@ function wire() {
     $('deleteVaultBtn').disabled = true;
     error('settingsError');
     error('settingsOk');
-    $('settingsDialog').showModal();
+    openModal($('settingsDialog'));
   });
   $('settingsCloseBtn').addEventListener('click', () => $('settingsDialog').close());
   $('settingsDialog').addEventListener('close', () => {

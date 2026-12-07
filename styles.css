@@ -323,8 +323,8 @@ body[data-busy="true"] button[type="submit"] { cursor: progress; }
   body[data-input="pointer"] .btn:active:not(:disabled) { transform: scale(.98); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  body[data-input="pointer"] dialog[open] { animation: dialog-enter 220ms cubic-bezier(.22, 1, .36, 1); }
-  body[data-input="pointer"] dialog[open]::backdrop { animation: backdrop-enter 160ms ease; }
+  dialog[data-entrance="pointer"][open] { animation: dialog-enter 220ms cubic-bezier(.22, 1, .36, 1); }
+  dialog[data-entrance="pointer"][open]::backdrop { animation: backdrop-enter 160ms ease; }
 }
 @keyframes dialog-enter {
   from { opacity: 0; transform: translateY(8px) scale(.98); }
