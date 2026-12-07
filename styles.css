@@ -925,3 +925,19 @@ body[data-state="open"] #main::-webkit-scrollbar { display: none; }
   .entry-list[data-view="list"] .entry-notes { grid-column: 1 / -1; }
 }
 .entry-site, .entry-notes { overflow-wrap: anywhere; }
+
+/* More actions floats above either display instead of expanding the entry.
+   Native popover top-layer where available, viewport-fixed fallback otherwise. */
+.entry-more { position: relative; flex: 0 0 44px; width: 44px; text-align: start; }
+.entry-extra-actions {
+  position: fixed; inset: auto; margin: 0; z-index: 80;
+  display: flex; flex-direction: column; flex-wrap: nowrap; align-items: center; gap: 4px;
+  width: 62px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px);
+  padding: 8px; overflow-y: auto; scrollbar-width: none;
+  border: 1px solid #616E7E; border-radius: 12px;
+  background: #202630; box-shadow: 0 12px 32px #0009, inset 0 1px #FFFFFF12;
+}
+.entry-extra-actions::-webkit-scrollbar { display: none; }
+.entry-extra-actions .icon-btn { flex: 0 0 44px; }
+.entry-extra-actions [data-action="delete"] { border-top-color: var(--danger-edge); }
+.action-tooltip { inset: auto; margin: 0; width: max-content; }
