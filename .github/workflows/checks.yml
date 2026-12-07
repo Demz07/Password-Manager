@@ -1,6 +1,9 @@
 name: Vault checks
 
 on:
+  schedule:
+    - cron: '26 4 * * 1'
+  workflow_dispatch:
   pull_request:
   push:
     branches-ignore: [main]
@@ -10,15 +13,42 @@ permissions:
 
 jobs:
   test:
+    name: Tests (Node ${{ matrix.node }})
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        node: [22, 24]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm run check
       - run: npm run test:e2e
       - run: npm audit --audit-level=moderate
       - run: npm run build
+
+  container:
+    name: Production container
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: docker compose --env-file deploy/.env.example -f deploy/compose.yml config --quiet
+      - run: docker build --tag vault-ci --file deploy/Dockerfile .
+      - name: Verify runtime crypto and SQLite support
+        run: >-
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true
+          vault-ci node --input-type=module -e
+          "import {DatabaseSync} from 'node:sqlite'; import {randomBytes} from 'node:crypto';
+          const db = new DatabaseSync(':memory:'); db.prepare('SELECT 1').get(); randomBytes(32); db.close();"
+      - name: Validate pinned HTTPS proxy configuration
+        run: >-
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges:true
+          -e VAULT_DOMAIN=vault.example.com
+          -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro"
+          caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+          caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile

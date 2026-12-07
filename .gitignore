@@ -12,3 +12,10 @@ vault-recovery-*.json
 .env
 .env.*
 !.env.example
+# Production authentication material must never enter Git or static artifacts.
+deploy/data/
+deploy/secrets/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm

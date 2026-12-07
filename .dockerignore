@@ -1,0 +1,17 @@
+.git
+.github
+node_modules
+.arena
+dist
+tests
+coverage
+playwright-report
+test-results
+.env
+.env.*
+deploy/data
+deploy/secrets
+*.sqlite*
+*.log
+vault-backup-*.json
+vault-recovery-*.json

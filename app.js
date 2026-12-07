@@ -1381,6 +1381,7 @@ function wire() {
     }
   });
   window.addEventListener('pagehide', () => lock());
+  window.addEventListener('vault-server-session-ended', () => lock('Server session ended.'));
   window.addEventListener('storage', event => {
     if (event.key === STORAGE_KEY || event.key === null) lock('Saved vault changed in another tab. Unlock the latest version.');
   });
