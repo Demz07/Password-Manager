@@ -23,7 +23,9 @@ async function add(page, site = 'Example account') {
   await page.locator('#newEntryBtn').click();
   await page.locator('#entrySite').fill(site);
   await page.locator('#entryUsername').fill('synthetic@example.invalid');
+  await page.locator('#entryNextBtn').click();
   await page.locator('#entryPassword').fill(secret);
+  await page.locator('#entryNextBtn').click();
   await page.locator('#entryNotes').fill('Test note <script>window.pwned = true</script>');
   await page.locator('#entrySaveBtn').click();
   await expect(page.locator('#entryDialog')).not.toBeVisible();
@@ -51,6 +53,8 @@ test('full workflow: create, encrypt, reveal, edit, search, rekey, reload, backu
   await expect(page.locator('.entry code')).not.toHaveText(secret);
   await page.locator('[data-action="edit"]').click();
   await page.locator('#entrySite').fill('Revised account');
+  await page.locator('#entryNextBtn').click();
+  await page.locator('#entryNextBtn').click();
   await page.locator('#entrySaveBtn').click();
   await expect(page.locator('#entryDialog')).not.toBeVisible();
   await page.locator('.entry-more-toggle').click();
@@ -61,6 +65,7 @@ test('full workflow: create, encrypt, reveal, edit, search, rekey, reload, backu
   await page.locator('#searchInput').fill('Revised');
   await expect(page.locator('.entry')).toHaveCount(1);
   await page.locator('#settingsBtn').click();
+  await page.locator('#settingsPasswordTab').click();
   await page.locator('#changeCurrent').fill(master);
   await page.locator('#changeNew').fill('new random master phrase 67');
   await page.locator('#changeConfirm').fill('new random master phrase 67');
@@ -82,6 +87,7 @@ test('full workflow: create, encrypt, reveal, edit, search, rekey, reload, backu
   await page.waitForTimeout(1100);
   await unlock(page, 'new random master phrase 67');
   await page.locator('#settingsBtn').click();
+  await page.locator('#settingsDangerTab').click();
   await page.locator('#deleteConfirm').fill('DELETE');
   await page.locator('#deleteVaultBtn').click();
   await page.locator('#confirmOkBtn').click();
@@ -99,6 +105,8 @@ test('locking clears open editor, generator, settings, revealed values and searc
   await page.locator('[data-action="reveal"]').click();
   await page.locator('#searchInput').fill('Example');
   await page.locator('#newEntryBtn').click();
+  await page.locator('#entrySite').fill('Unsaved entry');
+  await page.locator('#entryNextBtn').click();
   await page.locator('#entryPassword').fill('unsaved sensitive secret');
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); });
   await expect(page.locator('#lockScreen')).toBeVisible();
@@ -121,6 +129,8 @@ test('failed persistence preserves previous ciphertext and does not report succe
   await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); }; });
   await page.locator('[data-action="edit"]').click();
   await page.locator('#entrySite').fill('Should not persist');
+  await page.locator('#entryNextBtn').click();
+  await page.locator('#entryNextBtn').click();
   await page.locator('#entrySaveBtn').click();
   await expect(page.locator('#entryError')).toContainText('could not save');
   expect(await raw(page)).toBe(previous);
@@ -172,7 +182,9 @@ test('auto-lock while crypto is pending does not reopen the vault or save stale 
   });
   await page.locator('#newEntryBtn').click();
   await page.locator('#entrySite').fill('Pending entry');
+  await page.locator('#entryNextBtn').click();
   await page.locator('#entryPassword').fill(secret);
+  await page.locator('#entryNextBtn').click();
   await page.locator('#entrySaveBtn').click();
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   await page.waitForTimeout(650);
@@ -242,6 +254,7 @@ test('a failed password change is transactional and does not alter the master pa
   await create(page); await add(page);
   const previous = await raw(page);
   await page.locator('#settingsBtn').click();
+  await page.locator('#settingsPasswordTab').click();
   await page.locator('#changeCurrent').fill(master);
   await page.locator('#changeNew').fill('another synthetic master 648');
   await page.locator('#changeConfirm').fill('another synthetic master 648');
@@ -313,7 +326,9 @@ test('slow crypto shows loading feedback and restores action label after complet
   });
   await page.locator('#newEntryBtn').click();
   await page.locator('#entrySite').fill('Synthetic loading test');
+  await page.locator('#entryNextBtn').click();
   await page.locator('#entryPassword').fill(secret);
+  await page.locator('#entryNextBtn').click();
   await page.locator('#entrySaveBtn').click();
   await expect(page.locator('#entrySaveBtn')).toHaveText('Encrypting and saving…');
   await expect(page.locator('#entrySaveBtn')).toBeDisabled();
@@ -926,6 +941,7 @@ test('entry form does not replay its entrance when switching between typing and 
     });
   });
   for (const [id, value] of [['entrySite', 'Stable form'], ['entryUsername', 'synthetic user'], ['entryPassword', secret], ['entryNotes', 'Synthetic note']]) {
+    if (id === 'entryPassword' || id === 'entryNotes') await page.locator('#entryNextBtn').click();
     await page.locator(`#${id}`).click();
     await page.locator(`#${id}`).pressSequentially(value);
     await page.keyboard.press('Tab');
@@ -942,5 +958,157 @@ test('entry form does not replay its entrance when switching between typing and 
   expect(await page.evaluate(() => window.entryMotionRestarts)).toEqual([]);
   await expect(dialog).toBeHidden();
   await expect(page.locator('.entry h3')).toHaveText('Stable form');
+  await expect(page.locator('#entryPassword')).toHaveValue('');
+});
+
+test('entry stepper validates each step, preserves Back values, and saves only on the final step', async ({ page }) => {
+  await create(page);
+  const before = await raw(page);
+  await page.locator('#newEntryBtn').click();
+  await expect(page.locator('.entry-steps [aria-current="step"]')).toContainText('Account');
+  await expect(page.locator('#entrySaveBtn')).toBeHidden();
+  await page.locator('#entryNextBtn').click();
+  await expect(page.locator('#entryError')).toContainText('site or app name');
+  await expect(page.locator('#entrySite')).toBeFocused();
+  await page.locator('#entrySite').fill('Stepper account');
+  await page.locator('#entryUrl').fill('javascript:alert(1)');
+  await page.locator('#entryNextBtn').click();
+  await expect(page.locator('#entryUrl')).toBeFocused();
+  await expect(page.locator('#entryStep0')).toBeVisible();
+  await page.locator('#entryUrl').fill('example.com');
+  await page.locator('#entrySite').press('Enter');
+  await expect(page.locator('#entryPassword')).toBeFocused();
+  await page.locator('#entryNextBtn').click();
+  await expect(page.locator('#entryError')).toContainText('generate a password');
+  await page.locator('#entryGenerateBtn').click();
+  const generated = await page.locator('#entryPassword').inputValue();
+  expect(generated.length).toBeGreaterThan(10);
+  await page.locator('#entryRevealBtn').click();
+  await expect(page.locator('#entryPassword')).toHaveAttribute('type', 'text');
+  await page.locator('#entryNextBtn').click();
+  await expect(page.locator('#entryNotes')).toBeFocused();
+  await page.locator('#entryNotes').fill('Kept between steps');
+  await page.locator('#entryFavorite').check();
+  await page.locator('#entryBackBtn').click();
+  await expect(page.locator('#entryPassword')).toHaveValue(generated);
+  await page.locator('#entryBackBtn').click();
+  await expect(page.locator('#entrySite')).toHaveValue('Stepper account');
+  await expect(page.locator('#entryUrl')).toHaveValue('example.com');
+  expect(await raw(page)).toBe(before);
+  await page.locator('#entryNextBtn').click();
+  await page.locator('#entryNextBtn').click();
+  await expect(page.locator('#entryNotes')).toHaveValue('Kept between steps');
+  await expect(page.locator('#entryFavorite')).toBeChecked();
+  await page.locator('#entrySaveBtn').click();
+  await expect(page.locator('#entryDialog')).toBeHidden();
+  expect(await raw(page)).not.toBe(before);
+  expect(await raw(page)).not.toContain(generated);
+  await page.locator('#newEntryBtn').click();
+  await expect(page.locator('#entryStep0')).toBeVisible();
+  await expect(page.locator('#entrySite')).toHaveValue('');
+  await expect(page.locator('#entryPassword')).toHaveValue('');
+  await expect(page.locator('#entryPassword')).toHaveAttribute('type', 'password');
+  await page.locator('#entryCancelBtn').click();
+});
+
+test('settings tabs isolate actions, support keyboard navigation and clear abandoned password/delete fields', async ({ page }) => {
+  await create(page);
+  await page.locator('#settingsBtn').click();
+  await expect(page.locator('#settingsPreferencesTab')).toHaveAttribute('aria-selected', 'true');
+  await page.locator('#settingsPreferencesTab').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#settingsPasswordTab')).toBeFocused();
+  await expect(page.locator('#settingsPassword')).toBeVisible();
+  await page.locator('#settingsSaveBtn').click();
+  await expect(page.locator('#settingsError')).toContainText('all three');
+  await page.locator('#changeCurrent').fill(master);
+  await page.locator('#changeNew').fill('Abandoned synthetic secret');
+  await page.locator('#settingsPasswordTab').click();
+  await expect(page.locator('#changeNew')).toHaveValue('Abandoned synthetic secret');
+  await page.locator('#settingsPreferencesTab').click();
+  await expect(page.locator('#changeCurrent')).toHaveValue('');
+  await expect(page.locator('#changeNew')).toHaveValue('');
+  await page.locator('#settingClipboard').selectOption('10');
+  await page.locator('#settingsSaveBtn').click();
+  await expect(page.locator('#settingsOk')).toHaveText('Preferences saved.');
+  await page.locator('#settingsPreferencesTab').focus();
+  await page.keyboard.press('End');
+  await expect(page.locator('#settingsDangerTab')).toBeFocused();
+  await expect(page.locator('#settingsSaveBtn')).toBeHidden();
+  const beforeDelete = await raw(page);
+  await page.locator('#deleteConfirm').fill('DELETE');
+  await page.locator('#deleteConfirm').press('Enter');
+  await expect(page.locator('#confirmDialog')).toBeHidden();
+  expect(await raw(page)).toBe(beforeDelete);
+  await page.locator('#settingsPreferencesTab').click();
+  await page.locator('#settingsDangerTab').click();
+  await expect(page.locator('#deleteConfirm')).toHaveValue('');
+  await expect(page.locator('#deleteVaultBtn')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.locator('#settingsBtn').click();
+  await expect(page.locator('#settingsPreferences')).toBeVisible();
+});
+
+test('compact settings and entry steps fit phone/desktop, expose only active fields and pass accessibility checks', async ({ page }) => {
+  await create(page);
+  for (const [width, height] of [[1440, 900], [390, 844], [320, 568], [667, 375]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator('#settingsBtn').click();
+    for (const name of ['Preferences', 'Password', 'Danger']) {
+      await page.locator(`#settings${name}Tab`).click();
+      const metrics = await page.locator('#settingsDialog').evaluate(el => ({ h: el.scrollHeight, ch: el.clientHeight, w: el.scrollWidth, cw: el.clientWidth, bar: getComputedStyle(el).scrollbarWidth }));
+      expect(metrics.h, `${width}x${height} settings ${name}`).toBeLessThanOrEqual(metrics.ch + 1);
+      expect(metrics.w).toBeLessThanOrEqual(metrics.cw + 1);
+      expect(metrics.bar).toBe('none');
+      await expect(page.locator('#settingsDialog [role="tabpanel"]:visible')).toHaveCount(1);
+      if (width === 390) expect((await new AxeBuilder({ page }).include('#settingsDialog').analyze()).violations).toEqual([]);
+    }
+    await page.locator('#settingsCloseBtn').click();
+    await page.locator('#newEntryBtn').click();
+    for (let step = 0; step < 3; step++) {
+      await expect(page.locator('.entry-step:visible')).toHaveCount(1);
+      const metrics = await page.locator('#entryDialog').evaluate(el => ({ h: el.scrollHeight, ch: el.clientHeight, w: el.scrollWidth, cw: el.clientWidth }));
+      expect(metrics.h, `${width}x${height} entry step ${step}`).toBeLessThanOrEqual(metrics.ch + 1);
+      expect(metrics.w).toBeLessThanOrEqual(metrics.cw + 1);
+      if (width === 390) expect((await new AxeBuilder({ page }).include('#entryDialog').analyze()).violations).toEqual([]);
+      if (step === 0) await page.locator('#entrySite').fill('Fit check');
+      if (step === 1) await page.locator('#entryPassword').fill(secret);
+      if (step < 2) await page.locator('#entryNextBtn').click();
+    }
+    await page.locator('#entryCancelBtn').click();
+  }
+});
+
+test('locking clears every entry step immediately and generator-seeded entries still start at Account', async ({ page }) => {
+  await create(page);
+  const before = await raw(page);
+  for (const step of [0, 1, 2]) {
+    await page.locator('#newEntryBtn').click();
+    await page.locator('#entrySite').fill('Unsaved step');
+    if (step >= 1) {
+      await page.locator('#entryNextBtn').click();
+      await page.locator('#entryPassword').fill(secret);
+    }
+    if (step === 2) {
+      await page.locator('#entryNextBtn').click();
+      await page.locator('#entryNotes').fill('Unsaved private note');
+    }
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    await expect(page.locator('#entryDialog')).toBeHidden();
+    for (const id of ['entrySite', 'entryPassword', 'entryNotes']) await expect(page.locator(`#${id}`)).toHaveValue('');
+    expect(await raw(page)).toBe(before);
+    await unlock(page);
+  }
+  await page.locator('#generatorBtn').click();
+  const generated = await page.locator('#genOutput').inputValue();
+  await page.locator('#genUseBtn').click();
+  await expect(page.locator('#entryStep0')).toBeVisible();
+  await page.locator('#entrySite').fill('Generated account');
+  await page.locator('#entryNextBtn').click();
+  await expect(page.locator('#entryPassword')).toHaveValue(generated);
+  await expect(page.locator('#entryPassword')).toHaveAttribute('type', 'password');
+  await page.locator('#entryCancelBtn').click();
+  await page.locator('#newEntryBtn').click();
+  await expect(page.locator('#entryStep0')).toBeVisible();
   await expect(page.locator('#entryPassword')).toHaveValue('');
 });

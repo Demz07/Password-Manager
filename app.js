@@ -14,6 +14,7 @@ let pendingPasswords = null;
 let passwordImportVersion = 0;
 let epoch = 0;
 let busy = false;
+let entryStep = 0;
 let failures = 0;
 let retryAfter = 0;
 let idleDeadline = 0;
@@ -84,6 +85,8 @@ function showLocked() {
 }
 function clearSecrets() {
   resetPasswordImport();
+  showEntryStep(0, false);
+  selectSettingsSection('Preferences');
   for (const dialog of document.querySelectorAll('dialog')) { dialog.classList.add('instant-close'); dialog.close(); }
   for (const status of document.querySelectorAll('.operation-status')) { status.hidden = true; status.textContent = ''; }
   for (const form of document.querySelectorAll('form')) form.reset();
@@ -376,6 +379,68 @@ function confirmAction(title, text, fn) {
   confirmFn = fn;
   openModal($('confirmDialog'));
 }
+const entryStepNames = ['Account', 'Password', 'Details'];
+function showEntryStep(step, focus = true) {
+  entryStep = step;
+  if (step !== 1) {
+    $('entryPassword').type = 'password';
+    $('entryRevealBtn').textContent = 'Show';
+    $('entryRevealBtn').setAttribute('aria-pressed', 'false');
+  }
+  for (let i = 0; i < entryStepNames.length; i++) {
+    $('entryStep' + i).hidden = i !== step;
+    const marker = document.querySelectorAll('.entry-steps li')[i];
+    if (i === step) marker.setAttribute('aria-current', 'step');
+    else marker.removeAttribute('aria-current');
+    marker.classList.toggle('is-complete', i < step);
+  }
+  $('entryStepStatus').textContent = `Step ${step + 1} of 3: ${entryStepNames[step]}`;
+  $('entryBackBtn').hidden = step === 0;
+  $('entryNextBtn').hidden = step === 2;
+  $('entrySaveBtn').hidden = step !== 2;
+  error('entryError');
+  if (focus) $('entryStep' + step).querySelector('input, textarea').focus({ preventScroll: true });
+}
+function validateEntryStep(step) {
+  let field;
+  let message;
+  if (step === 0) {
+    if (!$('entrySite').value.trim()) { field = 'entrySite'; message = 'Enter a site or app name.'; }
+    else {
+      let url = $('entryUrl').value.trim();
+      if (url && !/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url;
+      if (url && !safeUrl(url)) { field = 'entryUrl'; message = 'Use an http or https website URL without embedded credentials.'; }
+    }
+  } else if (step === 1 && !$('entryPassword').value) {
+    field = 'entryPassword'; message = 'Enter or generate a password.';
+  }
+  if (!field) return true;
+  showEntryStep(step, false);
+  error('entryError', message);
+  $(field).focus({ preventScroll: true });
+  return false;
+}
+function advanceEntry() {
+  if (busy || !validateEntryStep(entryStep)) return;
+  if (entryStep < 2) showEntryStep(entryStep + 1);
+}
+function selectSettingsSection(name, focus = false) {
+  for (const section of ['Preferences', 'Password', 'Danger']) {
+    const selected = section === name;
+    const tab = $('settings' + section + 'Tab');
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    $('settings' + section).hidden = !selected;
+    if (selected && focus) tab.focus();
+  }
+  // Never submit password changes from a hidden panel or keep delete approval.
+  for (const id of ['changeCurrent', 'changeNew', 'changeConfirm', 'deleteConfirm']) $(id).value = '';
+  $('deleteVaultBtn').disabled = true;
+  $('settingsSaveBtn').hidden = name === 'Danger';
+  error('settingsError');
+  error('settingsOk');
+  $('settingsDialog').scrollTop = 0;
+}
 function openEditor(entry = null) {
   if (!data) return;
   $('entryForm').reset();
@@ -388,6 +453,7 @@ function openEditor(entry = null) {
   $('entryRevealBtn').setAttribute('aria-pressed', 'false');
   paintMeter('entryMeterBar', 'entryMeterText', $('entryPassword').value);
   error('entryError');
+  showEntryStep(0, false);
   openModal($('entryDialog'));
 }
 function generateOutput() {
@@ -844,6 +910,8 @@ function wire() {
   }));
   $('newEntryBtn').addEventListener('click', () => openEditor());
   $('emptyAddBtn').addEventListener('click', () => openEditor());
+  $('entryNextBtn').addEventListener('click', advanceEntry);
+  $('entryBackBtn').addEventListener('click', () => { if (!busy && entryStep > 0) showEntryStep(entryStep - 1); });
   $('entryCancelBtn').addEventListener('click', () => $('entryDialog').close());
   $('entryDialog').addEventListener('close', () => {
     $('entryForm').reset();
@@ -851,9 +919,13 @@ function wire() {
     $('entryPassword').value = '';
     $('entryPassword').type = 'password';
     $('entryMeterText').textContent = '';
+    showEntryStep(0, false);
   });
   $('entryForm').addEventListener('submit', event => {
     event.preventDefault();
+    if (busy) return;
+    if (entryStep < 2) { advanceEntry(); return; }
+    if (!validateEntryStep(0) || !validateEntryStep(1)) return;
     task('entryError', async () => {
       error('entryError');
       if (!data) throw new Error('Unlock the vault first.');
@@ -943,8 +1015,24 @@ function wire() {
     $('entryPassword').value = generate();
     paintMeter('entryMeterBar', 'entryMeterText', $('entryPassword').value);
   });
+  const settingsSections = ['Preferences', 'Password', 'Danger'];
+  for (const [index, name] of settingsSections.entries()) {
+    const tab = $('settings' + name + 'Tab');
+    tab.addEventListener('click', () => { if (!busy && tab.getAttribute('aria-selected') !== 'true') selectSettingsSection(name); });
+    tab.addEventListener('keydown', event => {
+      let next;
+      if (event.key === 'ArrowRight') next = (index + 1) % 3;
+      if (event.key === 'ArrowLeft') next = (index + 2) % 3;
+      if (event.key === 'Home') next = 0;
+      if (event.key === 'End') next = 2;
+      if (next === undefined) return;
+      event.preventDefault();
+      if (!busy && next !== index) selectSettingsSection(settingsSections[next], true);
+    });
+  }
   $('settingsBtn').addEventListener('click', () => {
     $('settingsForm').reset();
+    selectSettingsSection('Preferences');
     $('settingAutolock').value = data.settings.autoLockSec;
     $('settingClipboard').value = data.settings.clipboardSec;
     $('deleteConfirm').value = '';
@@ -960,18 +1048,20 @@ function wire() {
   });
   $('settingsForm').addEventListener('submit', event => {
     event.preventDefault();
+    if (!$('settingsDanger').hidden) return;
     task('settingsError', async () => {
       error('settingsError');
       error('settingsOk');
       const token = epoch;
       const next = structuredClone(data);
-      next.settings = { autoLockSec: Number($('settingAutolock').value), clipboardSec: Number($('settingClipboard').value) };
+      if (!$('settingsPreferences').hidden) next.settings = { autoLockSec: Number($('settingAutolock').value), clipboardSec: Number($('settingClipboard').value) };
       let nextSession = session;
       let current = $('changeCurrent').value;
       let password = $('changeNew').value;
       let confirm = $('changeConfirm').value;
-      if (current || password || confirm) {
-        if (!current || !password || !confirm) throw new Error('Fill all three password fields, or leave them empty to save only settings.');
+      const changingPassword = !$('settingsPassword').hidden;
+      if (changingPassword) {
+        if (!current || !password || !confirm) throw new Error('Fill all three password fields to change your master password.');
         if (password.length < 12) throw new Error('New master password must have at least 12 characters.');
         if (password !== confirm) throw new Error('New master passwords do not match.');
         try { await open(parseEnvelope(expectedRaw), current); }
@@ -983,7 +1073,7 @@ function wire() {
       current = password = confirm = null;
       await commit(next, nextSession);
       for (const id of ['changeCurrent', 'changeNew', 'changeConfirm']) $(id).value = '';
-      error('settingsOk', 'Settings saved. If you changed the master password, export a new backup. Old backups still use the old password.');
+      error('settingsOk', changingPassword ? 'Password changed. Export a new backup; old backups still use the old password.' : 'Preferences saved.');
     });
   });
   $('deleteConfirm').addEventListener('input', () => { $('deleteVaultBtn').disabled = $('deleteConfirm').value !== 'DELETE'; });
