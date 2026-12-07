@@ -773,3 +773,23 @@ input[type="file"]::file-selector-button { min-height: 44px; padding: 8px 12px; 
 }
 dialog.instant-close, dialog.instant-close::backdrop { transition: none !important; animation: none !important; }
 @keyframes import-preview-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* Keep reveal buttons outside the input's native credential-decoration area.
+   Browser autofill paints only the input, never the dedicated eye-button lane. */
+.floating-password { isolation: isolate; min-height: 60px; border: 1px solid #454C57; border-radius: 8px; background: #0D0F13; box-shadow: inset 0 2px 5px #0004; }
+.floating-password input { flex: 0 0 calc(100% - 60px); width: calc(100% - 60px); min-height: 58px; padding: 23px 10px 7px 15px; border: 0; border-radius: 7px 0 0 7px; appearance: none; background: transparent; box-shadow: none; }
+.floating-password:focus-within { border-color: var(--silver); }
+.floating-password input:focus-visible { outline: none; }
+.floating-password:has(input:focus-visible) { outline: 2px solid var(--silver-bright); outline-offset: 3px; }
+.floating-password .eye-toggle { z-index: 1; top: 7px; right: 7px; color: var(--text); opacity: 1; }
+.floating-password input:autofill { -webkit-text-fill-color: var(--text); caret-color: var(--text); box-shadow: 0 0 0 1000px #0D0F13 inset; }
+.floating-password input:-webkit-autofill { -webkit-text-fill-color: var(--text); caret-color: var(--text); box-shadow: 0 0 0 1000px #0D0F13 inset; }
+.floating-password input:autofill + label { transform: translateY(-13px) scale(.76); color: var(--silver-bright); }
+.floating-password input:-webkit-autofill + label { transform: translateY(-13px) scale(.76); color: var(--silver-bright); }
+@media (max-width: 639px) {
+  .lock-copy .floating-password { min-height: 54px; }
+  .lock-copy .floating-password input { flex-basis: calc(100% - 52px); width: calc(100% - 52px); min-height: 52px; padding: 21px 8px 6px 11px; }
+  .lock-copy .floating-password .eye-toggle { top: 4px; right: 3px; }
+  .lock-copy .floating-password input:autofill + label { transform: translateY(-11px) scale(.76); }
+  .lock-copy .floating-password input:-webkit-autofill + label { transform: translateY(-11px) scale(.76); }
+}

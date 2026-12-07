@@ -870,3 +870,45 @@ test('locking during import encryption preserves existing ciphertext and clears 
   await unlock(page);
   await expect(page.locator('#entryList .entry')).toHaveCount(0);
 });
+
+test('browser-autofill styling keeps the eye visible, separate and usable without input events', async ({ page, context }) => {
+  await create(page);
+  await page.locator('#lockState').click();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('DOM.enable');
+  await cdp.send('CSS.enable');
+  const { root } = await cdp.send('DOM.getDocument');
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#unlockPassword' });
+  // Exercise Chromium's autofill pseudo-state, not a custom class. Supplying the
+  // value directly simulates password managers that do not emit input events.
+  await page.locator('#unlockPassword').evaluate((el, value) => { el.value = value; }, master);
+  await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['autofill'] });
+  expect(await page.locator('#unlockPassword').evaluate(el => el.matches(':autofill'))).toBe(true);
+  for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }, { width: 320, height: 568 }]) {
+    await page.setViewportSize(viewport);
+    const input = page.locator('#unlockPassword');
+    const button = page.locator('#unlockShow');
+    await expect(button.locator('.eye-icon')).toBeVisible();
+    await expect(button).toHaveCSS('opacity', '1');
+    await expect(button).toHaveCSS('border-top-width', '0px');
+    const inputBox = await input.boundingBox();
+    const eyeBox = await button.boundingBox();
+    expect(eyeBox.x).toBeGreaterThanOrEqual(inputBox.x + inputBox.width);
+    expect(eyeBox.width).toBeGreaterThanOrEqual(44);
+    expect(eyeBox.height).toBeGreaterThanOrEqual(44);
+    await expect(input).toHaveCSS('-webkit-text-fill-color', 'rgb(240, 242, 245)');
+    await expect(input).toHaveCSS('appearance', 'none');
+    await expect.poll(() => page.locator('label[for="unlockPassword"]').evaluate(el => new DOMMatrix(getComputedStyle(el).transform).m42)).toBe(viewport.width <= 639 ? -11 : -13);
+    await button.click();
+    await expect(input).toHaveAttribute('type', 'text');
+    await expect(input).toHaveValue(master);
+    await expect(button).toHaveAccessibleName('Hide master password');
+    await button.click();
+    await expect(input).toHaveAttribute('type', 'password');
+    await expect(button).toHaveAccessibleName('Show master password');
+  }
+  await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+  await page.locator('#unlockSubmit').click();
+  await expect(page.locator('#vaultScreen')).toBeVisible();
+  await expect(page.locator('#unlockPassword')).toHaveValue('');
+});
