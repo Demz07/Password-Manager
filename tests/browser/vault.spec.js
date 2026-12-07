@@ -356,7 +356,9 @@ test('actual safe page opens only after success, manager zooms in, and locking c
   await expect(page.locator('#lockScreen')).toHaveAttribute('aria-hidden', 'true');
   await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('animation-name', 'authentication-page-open');
   await expect(page.locator('#vaultScreen')).toHaveCSS('animation-name', 'manager-zoom-in');
-  await expect(page.locator('#lockScreen')).toHaveCSS('pointer-events', 'none');
+  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('pointer-events', 'none');
+  await expect(page.locator('#lockScreen')).toHaveCSS('position', 'static');
+  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('position', 'fixed');
   await expect(page.locator('#setupPassword')).toHaveValue('');
   await expect(page.locator('#setupConfirm')).toHaveValue('');
   await page.locator('#lockState').click();
@@ -469,15 +471,15 @@ test('security carousel shows one card, navigates both ways, wraps, and resets o
   await expect(page.locator('#setupShow')).toHaveCSS('border-top-width', '0px');
   await expect(page.locator('#setupShow')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.locator('#helpBtn').click();
-  await expect(page.locator('.security-card:visible')).toHaveCount(1);
+  await expect(page.locator('.security-card-content:visible')).toHaveCount(1);
   await expect(page.locator('#securityPosition')).toContainText('1 / 7');
   await expect(page.locator('#helpDialog')).toHaveCSS('transform', 'none');
   const height = await page.locator('#securitySlides').evaluate(el => el.getBoundingClientRect().height);
   for (let i = 2; i <= 7; i++) {
     await page.locator('#securityNext').click();
     await expect(page.locator('#securityPosition')).toContainText(`${i} / 7`);
-    await expect(page.locator('.security-card:visible')).toHaveCount(1);
-    await expect(page.locator('.security-card[aria-hidden="true"]')).toHaveCount(6);
+    await expect(page.locator('.security-card-content:visible')).toHaveCount(1);
+    await expect(page.locator('.security-card-content[aria-hidden="true"]')).toHaveCount(6);
     expect(await page.locator('#securitySlides').evaluate(el => el.getBoundingClientRect().height)).toBe(height);
   }
   await expect(page.locator('.security-card.is-active')).toContainText('unaudited');
@@ -518,7 +520,7 @@ test('security carousel supports mobile touch swipes without horizontal overflow
   for (let x = 270; x >= 100; x -= 10) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect(page.locator('#securityPosition')).toContainText('2 / 7');
-  await expect(page.locator('.security-card:visible')).toHaveCount(1);
+  await expect(page.locator('.security-card-content:visible')).toHaveCount(1);
   expect(await page.locator('#helpDialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   for (const dot of await page.locator('.security-dot').all()) {
     const box = await dot.boundingBox();
@@ -581,4 +583,104 @@ test('mobile page transition is interruptible and cannot reveal private content 
   await page.waitForTimeout(800);
   await expect(page.locator('#vaultScreen')).toBeHidden();
   await expect(page.locator('#lockScreen')).toBeVisible();
+});
+
+test('credited privacy cards expand on hover and remain operable with keyboard and reduced motion', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('./');
+  await enter(page);
+  await page.locator('#helpBtn').click();
+  const cards = page.locator('.security-card');
+  await expect(cards).toHaveCount(7);
+  await expect(page.locator('.security-card-trigger')).toHaveCount(7);
+  await cards.nth(2).hover();
+  await expect(cards.nth(2)).toHaveClass(/is-active/);
+  await expect.poll(async () => {
+    const active = await cards.nth(2).boundingBox();
+    const collapsed = await cards.nth(0).boundingBox();
+    return active.width / collapsed.width;
+  }).toBeGreaterThan(4);
+  await expect(cards.nth(2)).toHaveCSS('transition-duration', '0.3s, 0.3s');
+  await expect(cards.nth(2).locator('button')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.security-card-content:visible')).toHaveCount(1);
+  await cards.nth(4).locator('button').focus();
+  await page.keyboard.press('Enter');
+  await expect(cards.nth(4)).toHaveClass(/is-active/);
+  await expect(cards.nth(4)).toHaveCSS('transition-duration', '0s');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await cards.nth(5).hover();
+  // A click also selects a card for users without hover or motion.
+  await cards.nth(5).locator('button').click();
+  await expect(cards.nth(5)).toHaveClass(/is-active/);
+  await expect(cards.nth(5)).toHaveCSS('transition-duration', '0s');
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test('safe is centered and compact across desktop, tablet, phone and landscape without cropping controls', async ({ page }) => {
+  for (const viewport of [{ width: 1440, height: 1000 }, { width: 1024, height: 768 }, { width: 768, height: 1024 }, { width: 390, height: 844 }, { width: 320, height: 568 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto('./');
+    await enter(page);
+    const geometry = await page.evaluate(() => {
+      const panel = document.querySelector('.safe-door').getBoundingClientRect();
+      const main = document.querySelector('#main').getBoundingClientRect();
+      const dial = document.querySelector('.dial-assembly').getBoundingClientRect();
+      return { panel: { x: panel.x, y: panel.y, width: panel.width, height: panel.height }, main: { x: main.x, y: main.y, width: main.width, height: main.height }, dial: dial.width, documentWidth: document.documentElement.scrollWidth, viewWidth: innerWidth };
+    });
+    expect(geometry.documentWidth).toBeLessThanOrEqual(geometry.viewWidth);
+    expect(Math.abs(geometry.panel.x + geometry.panel.width / 2 - viewport.width / 2)).toBeLessThan(2);
+    expect(Math.abs(geometry.panel.y + geometry.panel.height / 2 - (geometry.main.y + geometry.main.height / 2))).toBeLessThan(2);
+    if (viewport.width <= 639) expect(geometry.dial).toBeLessThanOrEqual(128);
+    if (viewport.width >= 640 && viewport.width <= 1000) expect(geometry.panel.height).toBeLessThan(650);
+    await expect(page.locator('#setupSubmit')).toBeVisible();
+    for (const id of ['setupShow', 'setupConfirmShow', 'setupSubmit', 'lockState', 'helpBtn']) {
+      const box = await page.locator(`#${id}`).boundingBox();
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    await page.locator('#setupSubmit').scrollIntoViewIfNeeded();
+    expect(await page.locator('#setupSubmit').evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight;
+    })).toBe(true);
+  }
+});
+
+test('only the safe panel opens smoothly and resizing cancels its frozen geometry', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await create(page);
+  const panel = page.locator('#lockScreen .safe-door');
+  await expect(panel).toHaveCSS('animation-duration', '0.76s');
+  await expect(page.locator('#lockScreen')).toHaveCSS('animation-name', 'none');
+  await expect(page.locator('#lockScreen')).toHaveCSS('transform', 'none');
+  await expect(page.locator('#main')).toHaveCSS('transform', 'none');
+  await expect(page.locator('.topbar')).toHaveCSS('transform', 'none');
+  await expect(page.locator('#vaultScreen')).toHaveCSS('animation-name', 'manager-zoom-in');
+  await expect(panel).toHaveCSS('position', 'fixed');
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(page.locator('#lockScreen')).toBeHidden();
+  await expect(page.locator('#vaultScreen')).not.toHaveClass(/page-entering/);
+  expect(await panel.evaluate(el => el.style.getPropertyValue('--door-width'))).toBe('');
+  await page.locator('#lockState').click();
+  await expect(page.locator('#lockScreen')).toBeVisible();
+  await expect(panel).toHaveCSS('position', 'relative');
+});
+
+test('entire returning lockScreen is centered on the screen when it fits', async ({ page }) => {
+  await create(page);
+  for (const viewport of [{ width: 1440, height: 1000 }, { width: 1024, height: 768 }, { width: 768, height: 1024 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto('./');
+    await enter(page);
+    await expect(page.locator('#unlockForm')).toBeVisible();
+    const geometry = await page.locator('#lockScreen').evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return { centerX: rect.x + rect.width / 2, centerY: rect.y + rect.height / 2, scrollHeight: document.documentElement.scrollHeight, scrollWidth: document.documentElement.scrollWidth };
+    });
+    expect(Math.abs(geometry.centerX - viewport.width / 2)).toBeLessThan(2);
+    expect(Math.abs(geometry.centerY - viewport.height / 2)).toBeLessThan(2);
+    expect(geometry.scrollHeight).toBeLessThanOrEqual(viewport.height);
+    expect(geometry.scrollWidth).toBeLessThanOrEqual(viewport.width);
+  }
 });
