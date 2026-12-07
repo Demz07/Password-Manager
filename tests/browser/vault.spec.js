@@ -354,7 +354,7 @@ test('actual safe page opens only after success, manager zooms in, and locking c
   await expect(page.locator('#lockScreen')).toHaveClass(/page-opening/);
   await expect(page.locator('#lockScreen')).toHaveAttribute('inert');
   await expect(page.locator('#lockScreen')).toHaveAttribute('aria-hidden', 'true');
-  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('animation-name', 'safe-panel-zoom-out');
+  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('animation-name', 'safe-panel-zoom-in');
   await expect(page.locator('#vaultScreen')).toHaveCSS('animation-name', 'manager-zoom-in');
   await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('pointer-events', 'none');
   await expect(page.locator('#lockScreen')).toHaveCSS('position', 'static');
@@ -685,12 +685,12 @@ test('entire returning lockScreen is centered on the screen when it fits', async
   }
 });
 
-test('taller safe exits with a centered uniform zoom only and keeps its layout size', async ({ page }) => {
+test('taller safe zooms in on unlock without rotation or layout resizing', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await create(page);
   const geometry = await page.locator('.safe-door').evaluate(panel => {
-    const animation = panel.getAnimations().find(a => a.animationName === 'safe-panel-zoom-out');
+    const animation = panel.getAnimations().find(a => a.animationName === 'safe-panel-zoom-in');
     animation.pause();
     const frames = [0, 300, 600].map(time => {
       animation.currentTime = time;
@@ -710,7 +710,8 @@ test('taller safe exits with a centered uniform zoom only and keeps its layout s
     expect(frame.centerX).toBeCloseTo(geometry.frames[0].centerX, 1);
     expect(frame.centerY).toBeCloseTo(geometry.frames[0].centerY, 1);
   }
-  expect(geometry.frames.at(-1).sx).toBeCloseTo(.9, 4);
+  expect(geometry.frames.at(-1).sx).toBeCloseTo(1.06, 4);
+  expect(geometry.frames[1].sx).toBeGreaterThan(geometry.frames[0].sx);
   expect(geometry.copyHeight).toBeCloseTo(geometry.frozenCopy, 0);
   await page.locator('#lockState').click();
   await expect(page.locator('.safe-door')).toHaveCSS('animation-name', 'none');
