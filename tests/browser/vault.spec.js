@@ -1563,3 +1563,53 @@ test('More dropdown fixed fallback still opens, acts, and closes when Popover AP
   await page.keyboard.press('Escape');
   await expect(page.locator('.entry-extra-actions')).toBeHidden();
 });
+
+test('mobile vault uses a compact header and control toolbar so the first entry appears sooner', async ({ page }) => {
+  await create(page); await add(page, 'Compact mobile account');
+  for (const [width, height] of [[320, 568], [348, 789], [390, 844], [430, 932]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator('#main').evaluate(el => { el.scrollTop = 0; });
+    const geometry = await page.evaluate(() => {
+      const box = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { top: r.top, height: r.height, bottom: r.bottom }; };
+      return { header: box('.topbar'), sidebar: box('.sidebar'), entry: box('.entry'), footer: box('.site-foot'), main: box('#main'), overflow: document.documentElement.scrollWidth > innerWidth };
+    });
+    expect(geometry.header.height).toBeLessThanOrEqual(64);
+    expect(geometry.header.top).toBe(0);
+    expect(geometry.sidebar.height).toBeLessThanOrEqual(width >= 330 ? 270 : 320);
+    expect(geometry.footer.height).toBeLessThanOrEqual(44);
+    expect(geometry.entry.top).toBeLessThanOrEqual(width >= 330 ? 450 : 500);
+    expect(geometry.entry.top + 24).toBeLessThan(geometry.footer.top);
+    expect(geometry.overflow).toBe(false);
+    await expect(page.locator('#helpBtn')).toHaveAccessibleName('Privacy & security');
+    await expect(page.locator('#searchInput')).toHaveAccessibleName('Search entries');
+    await expect(page.locator('#searchInput')).toHaveCSS('font-size', '16px');
+    await expect(page.locator('#helpBtn')).toBeInViewport();
+    for (const [id, name] of [['generatorBtn', 'Password generator'], ['passwordImportBtn', 'Import passwords'], ['exportBtn', 'Export encrypted backup'], ['settingsBtn', 'Vault settings']]) {
+      const button = page.locator(`#${id}`);
+      await expect(button).toHaveAccessibleName(name);
+      await expect(button.locator('.mobile-tool-label')).toBeHidden();
+      await expect(button.locator('svg')).toBeVisible();
+      const size = await button.boundingBox();
+      expect(size.width).toBeGreaterThanOrEqual(44);
+      expect(size.height).toBeGreaterThanOrEqual(44);
+    }
+    if (width === 348) expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  }
+  await page.locator('#settingsBtn').click();
+  await expect(page.locator('#settingsDialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.locator('#generatorBtn').click();
+  await expect(page.locator('#generatorDialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.locator('#passwordImportBtn').click();
+  await expect(page.locator('#passwordImportDialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.locator('#helpBtn').click();
+  await expect(page.locator('#helpDialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const id of ['generatorBtn', 'passwordImportBtn', 'exportBtn', 'settingsBtn']) {
+    await expect(page.locator(`#${id} .mobile-tool-label`)).toBeVisible();
+    await expect(page.locator(`#${id} > svg`)).toBeHidden();
+  }
+});
