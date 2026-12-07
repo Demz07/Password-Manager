@@ -157,3 +157,9 @@ The **Privacy & security → Private by design** dialog also hides scrollbar chr
 In **Vault settings → Preferences**, **Lock when switching tabs** is on by default. Turn it off and save to keep the current unlocked session when using another tab/app. This retains the decrypted vault and key in memory while away; use it only on a trusted device. It does **not** save the master password, automatically unlock a locked vault, or restore a session after reload. Inactivity, manual locking, navigation/pagehide, and cross-tab storage changes still lock. Expiry is checked when a tab returns and before pending writes commit, even if background timers were suspended. Older vaults/backups without the preference retain the secure default.
 
 While unlocked, the header stays at the top and only the vault's main region scrolls. The footer stays outside that scroll region, the header height can adapt without overlap, and the locked safe retains its existing responsive page layout.
+
+### Entry views and icon actions
+
+Use the **Card view / List view** icons beside the entry count to choose spacious cards or compact rows. The choice lasts for this page session and does not write to the vault. Search/filter/sort still apply; switching views masks any revealed passwords again. List view omits the updated-date line for density; cards and the editor retain the full entry information.
+
+Entry actions are icon-only: copy password, show/hide password, edit, and the **More actions** ellipsis. More contains copy username, open website (when available), favorite, and delete. All retain 44px targets and screen-reader names. Tooltips appear on hover or keyboard focus, can be hovered, and dismiss with Escape. Touch actions do not require a hover step. Reveal icon/labels track the current mask state; delete still requires confirmation.

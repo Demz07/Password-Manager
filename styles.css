@@ -871,3 +871,57 @@ body[data-state="open"] #main::-webkit-scrollbar { display: none; }
   #settingsPreferences .tab-lock-setting { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1.5fr; column-gap: 12px; align-items: center; }
   #settingsPreferences #tabLockWarning { margin: 0; }
 }
+
+/* Quiet icon tools, with generous targets; labels live in accessible names
+   and a shared viewport-positioned tooltip, not inside the password content. */
+.ledger-head { align-items: center; flex-wrap: wrap; }
+.ledger-toolbar { display: flex; align-items: center; gap: 16px; margin-left: auto; }
+.entry-display { display: inline-flex; padding: 3px; gap: 3px; border: 1px solid var(--line); border-radius: 11px; background: #090B0E; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; min-width: 44px; padding: 0; flex: none; }
+.icon-btn svg { pointer-events: none; flex: none; }
+.entry-display .icon-btn { background: transparent; border-color: transparent; box-shadow: none; color: var(--muted); }
+.entry-display .icon-btn[aria-pressed="true"] { background: #292F38; border-color: #596473; color: var(--silver-bright); box-shadow: inset 0 1px #FFFFFF12; }
+.entry-actions { max-width: 194px; gap: 6px; align-content: start; }
+.entry-actions .icon-btn { background: #191D23; border-color: #353E49; color: var(--text-secondary); }
+.entry-actions > [data-action="copy-password"] { border-color: #677485; color: var(--silver-bright); }
+.entry-actions [aria-pressed="true"] { background: #2C3541; color: var(--silver-bright); border-color: #778797; }
+.entry-actions [data-action="delete"] { color: var(--danger); }
+.entry-more { flex-basis: auto; }
+.entry-more-toggle::after { content: none; }
+.entry-more[open] { flex-basis: 100%; }
+.entry-more[open] > .entry-more-toggle::after { content: none; }
+.entry-extra-actions { gap: 6px; }
+.entry-list[data-view="cards"] { display: grid; gap: 12px; padding-top: 12px; }
+.entry-list[data-view="cards"] > .entry { padding: 18px; border: 1px solid #323A45; border-radius: 12px; background: linear-gradient(135deg, #191D23, #12151A); grid-template-columns: minmax(0, 1fr) auto; }
+.entry-list[data-view="cards"] .entry-site { font-size: 18px; }
+.entry-list[data-view="list"] > .entry { padding: 14px 0; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.entry-list[data-view="list"] .entry-main { display: grid; grid-template-columns: minmax(0, 1fr); }
+.entry-list[data-view="list"] .entry-site { font-size: 16px; }
+.entry-list[data-view="list"] .entry-meta { display: none; }
+.entry-list[data-view="list"] .entry-secret { margin-top: 6px; }
+.entry-list[data-view="list"] .entry-secret code { padding: 2px 8px; font-size: 12px; }
+.action-tooltip { position: fixed; z-index: 90; max-width: calc(100vw - 16px); padding: 7px 10px; border: 1px solid #697789; border-radius: 7px; background: #262E39; color: #F0F2F5; box-shadow: 0 4px 16px #0008; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+@media (hover: hover) and (pointer: fine) {
+  .entry-actions .icon-btn:hover { background: #2B333E; border-color: #778797; color: var(--silver-bright); }
+  .entry-actions [data-action="delete"]:hover { border-color: var(--danger-edge); color: var(--danger); }
+}
+@media (max-width: 1000px) {
+  .entry-list[data-view] > .entry { grid-template-columns: minmax(0, 1fr); }
+  .entry-actions { justify-content: flex-start; max-width: none; }
+  .entry-more[open] { text-align: start; }
+  .entry-extra-actions { justify-content: flex-start; }
+}
+@media (max-width: 480px) {
+  .ledger-wrap { padding: 16px 12px; }
+  .ledger-head { gap: 10px; }
+  .ledger-toolbar { width: 100%; margin-left: 0; justify-content: space-between; }
+  .entry-list[data-view="cards"] > .entry { padding: 14px 12px; }
+  .entry-list[data-view="list"] > .entry { gap: 10px; }
+}
+@media (min-width: 1100px) {
+  .entry-list[data-view="list"] .entry-main { grid-template-columns: minmax(0, 1fr) minmax(0, .65fr); column-gap: 16px; }
+  .entry-list[data-view="list"] .entry-site, .entry-list[data-view="list"] .entry-user { grid-column: 1; }
+  .entry-list[data-view="list"] .entry-secret { grid-column: 2; grid-row: 1 / span 2; margin: 0; align-self: center; }
+  .entry-list[data-view="list"] .entry-notes { grid-column: 1 / -1; }
+}
+.entry-site, .entry-notes { overflow-wrap: anywhere; }

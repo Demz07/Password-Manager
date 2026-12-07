@@ -193,7 +193,13 @@
         <div class="ledger-wrap">
           <div class="ledger-head">
             <h2>Inside your vault</h2>
-            <p id="ledgerCount" class="ledger-count">0 entries</p>
+            <div class="ledger-toolbar">
+              <p id="ledgerCount" class="ledger-count">0 entries</p>
+              <div class="entry-display" role="group" aria-label="Entry display">
+                <button id="entryCardsView" class="btn btn-ghost icon-btn" type="button" aria-label="Card view" aria-pressed="true" aria-controls="entryList"></button>
+                <button id="entryListView" class="btn btn-ghost icon-btn" type="button" aria-label="List view" aria-pressed="false" aria-controls="entryList"></button>
+              </div>
+            </div>
           </div>
           <div id="emptyState" class="empty-state" hidden>
             <h3 id="emptyTitle">No entries yet</h3>
@@ -437,6 +443,7 @@
     </div>
   </dialog>
 
+  <div id="actionTooltip" class="action-tooltip" role="tooltip" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   </div>
