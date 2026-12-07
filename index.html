@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Vault — Private Password Manager</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A zero-knowledge password vault that runs entirely in your browser. Your master password never leaves your device, and stored passwords are encrypted with AES-256 before they touch storage.">
+  <meta name="theme-color" content="#090A0C">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none';">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23090A0C'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23C5CAD2' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23C5CAD2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <section id="introScreen" class="intro-screen" role="dialog" aria-modal="true" aria-labelledby="introTitle" tabindex="-1" data-phase="loading">
+    <div class="intro-shutter intro-shutter-top" aria-hidden="true"></div>
+    <div class="intro-shutter intro-shutter-bottom" aria-hidden="true"></div>
+    <div class="intro-atmosphere" aria-hidden="true">
+      <span class="intro-ambient"></span>
+      <span class="intro-spotlight"></span>
+    </div>
+    <div class="intro-center">
+      <div class="intro-logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="28" height="28" focusable="false"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="16" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="16" r="2.6" fill="currentColor"/><line x1="16" y1="2" x2="16" y2="7.5" stroke="currentColor" stroke-width="1.6"/><line x1="16" y1="24.5" x2="16" y2="30" stroke="currentColor" stroke-width="1.6"/></svg>
+      </div>
+      <h1 id="introTitle" class="intro-title">Vault</h1>
+      <noscript><p>JavaScript is required for encryption. Enable it in a trusted browser over HTTPS.</p></noscript>
+    </div>
+    <div class="intro-entry">
+      <button id="introOpenBtn" class="intro-open" type="button" disabled>
+        <span>Tap to open</span>
+      </button>
+      <p class="intro-entry-hint visually-hidden">Click or press Enter to open</p>
+    </div>
+  </section>
+  <div id="appShell" class="app-shell" inert aria-hidden="true">
+  <a class="skip-link" href="#main">Skip to vault</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="28" height="28" focusable="false"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="16" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="16" r="2.6" fill="currentColor"/><line x1="16" y1="2" x2="16" y2="7.5" stroke="currentColor" stroke-width="1.6"/><line x1="16" y1="24.5" x2="16" y2="30" stroke="currentColor" stroke-width="1.6"/></svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Vault</span>
+        <span class="brand-sub">Personal password vault</span>
+      </span>
+    </div>
+    <div class="topbar-actions">
+      <button id="lockState" class="lock-state" type="button" aria-label="Locked — enter master password" title="Enter master password"><svg class="state-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path class="state-shackle" d="M8 10V7a4 4 0 0 1 8 0v3"/><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M12 14v3"/></svg><span id="lockStateText">Locked</span></button>
+      <button id="helpBtn" class="btn btn-ghost" type="button"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/><path class="shield-check" d="m8 12 3 3 5-6"/></svg><span>Privacy &amp; security</span></button>
+    </div>
+  </header>
+
+  <main id="main">
+    <noscript><p class="form-error">Vault requires JavaScript for encryption. Enable JavaScript in a trusted browser over HTTPS.</p></noscript>
+    <!-- ============ LOCKED / SETUP SCREEN ============ -->
+    <section id="lockScreen" class="lock-screen" aria-labelledby="lockTitle">
+      <div class="lock-panel safe-door">
+        <div class="dial-wrap">
+          <div class="dial-assembly">
+            <span class="dial-index" aria-hidden="true"></span>
+            <div id="dialControl" class="dial-control" role="slider" tabindex="0" aria-label="Vault dial, visual only" aria-describedby="dialHint" aria-valuemin="0" aria-valuemax="99" aria-valuenow="0">
+              <div class="dial-rim">
+                <svg id="dial" class="dial" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+                  <defs>
+                    <linearGradient id="dialSilver" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0" stop-color="#F3F5F7"/><stop offset=".45" stop-color="#989FA9"/><stop offset=".7" stop-color="#DFE3E9"/><stop offset="1" stop-color="#818894"/>
+                    </linearGradient>
+                  </defs>
+                  <g id="dialNeedle">
+                    <circle cx="100" cy="100" r="95" fill="url(#dialSilver)" stroke="#08090B" stroke-width="2"/>
+                    <circle cx="100" cy="100" r="92" fill="none" stroke="#F3F5F7" stroke-opacity=".65"/>
+                    <g id="dialTicks" stroke="#24272C" stroke-width=".65"></g>
+                    <g id="dialNumbers" fill="#202329" font-family="ui-monospace, monospace" font-size="10" text-anchor="middle"></g>
+                  </g>
+                </svg>
+                <span class="dial-hub" aria-hidden="true"><span></span></span>
+              </div>
+            </div>
+          </div>
+          <p id="dialHint" class="visually-hidden">Decorative dial. Tap or press Enter to focus your master password; drag or use arrow keys to turn.</p>
+        </div>
+
+        <div class="lock-copy">
+          <h1 id="lockTitle">Your own vault.</h1>
+          <p class="lede" id="lockLede">One key. Everything worth keeping.</p>
+
+          <p id="storageError" class="form-error" role="alert" hidden></p>
+          <button id="recoverBtn" class="btn btn-ghost" type="button" hidden>Download stored file</button>
+
+          <!-- First visit: create vault -->
+          <form id="setupForm" class="form" novalidate>
+            <h2 class="visually-hidden">Create your vault</h2>
+            <div class="field">
+              <div class="field-row floating-password">
+                <input id="setupPassword" type="password" placeholder=" " autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" required minlength="12" maxlength="1024">
+                <label for="setupPassword">Master password</label>
+                <button id="setupShow" class="btn btn-ghost eye-toggle" type="button" aria-label="Show master password" aria-pressed="false"><svg class="eye-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path class="eye-lid" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle class="eye-pupil" cx="12" cy="12" r="3"/><path class="eye-slash" d="m4 3 16 18"/></svg><span class="eye-label visually-hidden">Show</span></button>
+              </div>
+            </div>
+            <div class="meter" aria-hidden="true"><span id="setupMeterBar"></span></div>
+            <p id="setupMeterText" class="meter-text" role="status">Use a long, unique password or generate one.</p>
+            <div class="field">
+              <div class="field-row floating-password">
+                <input id="setupConfirm" maxlength="1024" type="password" placeholder=" " autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                <label for="setupConfirm">Confirm master password</label>
+                <button id="setupConfirmShow" class="btn btn-ghost eye-toggle" type="button" aria-label="Show confirm master password" aria-pressed="false"><svg class="eye-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path class="eye-lid" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle class="eye-pupil" cx="12" cy="12" r="3"/><path class="eye-slash" d="m4 3 16 18"/></svg><span class="eye-label visually-hidden">Show</span></button>
+              </div>
+            </div>
+            <p id="setupError" class="form-error" role="alert" hidden></p>
+            <button class="btn btn-primary btn-block" type="submit" id="setupSubmit">Create vault</button>
+            <p class="form-note small">Keep your master password safe. There is no reset.</p>
+          </form>
+
+          <!-- Returning: unlock -->
+          <form id="unlockForm" class="form" novalidate hidden>
+            <h2 class="visually-hidden">Unlock your vault</h2>
+            <div class="field">
+              <div class="field-row floating-password">
+                <input id="unlockPassword" maxlength="1024" type="password" placeholder=" " autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                <label for="unlockPassword">Master password</label>
+                <button id="unlockShow" class="btn btn-ghost eye-toggle" type="button" aria-label="Show master password" aria-pressed="false"><svg class="eye-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path class="eye-lid" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle class="eye-pupil" cx="12" cy="12" r="3"/><path class="eye-slash" d="m4 3 16 18"/></svg><span class="eye-label visually-hidden">Show</span></button>
+              </div>
+            </div>
+            <p id="unlockError" class="form-error" role="alert" hidden></p>
+            <button class="btn btn-primary btn-block" type="submit" id="unlockSubmit">Unlock vault</button>
+          </form>
+
+          <div class="lock-foot">
+            <button id="importBtn" class="btn btn-ghost" type="button">Restore encrypted backup</button>
+            <button id="cancelImportBtn" class="btn btn-ghost" type="button" hidden>Cancel restore</button>
+            <input id="importFile" type="file" accept=".json,application/json" hidden>
+            <p class="form-note small">Stored in this browser only. Keep an encrypted backup.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ VAULT SCREEN ============ -->
+    <section id="vaultScreen" class="vault-screen" hidden aria-labelledby="vaultTitle">
+      <h1 id="vaultTitle" class="visually-hidden">Your vault</h1>
+
+      <div class="vault-layout">
+        <aside class="sidebar" aria-label="Vault controls">
+          <div class="side-block side-search">
+            <label class="field">
+              <span>Search entries</span>
+              <input id="searchInput" type="search" placeholder="Site, username, URL, note…" autocomplete="off" spellcheck="false">
+            </label>
+            <p class="hint">Press <kbd>Ctrl</kbd>+<kbd>K</kbd> to focus search.</p>
+          </div>
+
+          <div class="side-block side-filters">
+            <label class="field">
+              <span>Filter</span>
+              <select id="filterSelect">
+                <option value="all">All entries</option>
+                <option value="favorites">Favorites only</option>
+                <option value="weak">Needs attention</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Sort</span>
+              <select id="sortSelect">
+                <option value="updated">Last updated</option>
+                <option value="site">Site name A–Z</option>
+                <option value="created">Newest first</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="side-block stats" aria-label="Vault summary">
+            <p><strong id="statTotal">0</strong> <span id="statTotalLabel">entries</span></p>
+            <p><strong id="statFav">0</strong> favorites</p>
+            <p><strong id="statAttention">0</strong> need attention</p>
+          </div>
+
+          <div class="side-actions">
+            <button id="newEntryBtn" class="btn btn-primary btn-block" type="button">Add entry</button>
+            <button id="generatorBtn" class="btn btn-ghost btn-block" type="button">Password generator</button>
+            <button id="exportBtn" class="btn btn-ghost btn-block" type="button">Export encrypted backup</button>
+            <button id="settingsBtn" class="btn btn-ghost btn-block" type="button">Vault settings</button>
+          </div>
+
+          <div class="side-block autolock">
+            <p>Auto-locks in <strong id="autolockCountdown">—</strong></p>
+            <p class="hint">Locks when this tab is hidden, too.</p>
+          </div>
+        </aside>
+
+        <div class="ledger-wrap">
+          <div class="ledger-head">
+            <h2>Inside your vault</h2>
+            <p id="ledgerCount" class="ledger-count">0 entries</p>
+          </div>
+          <div id="emptyState" class="empty-state" hidden>
+            <h3 id="emptyTitle">No entries yet</h3>
+            <p id="emptyText">Add your first login. It will be encrypted before it is saved — the plaintext never touches storage.</p>
+            <button id="emptyAddBtn" class="btn btn-primary" type="button">Add entry</button>
+          </div>
+          <ul id="entryList" class="entry-list"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <p>On this device. Under your control. <span class="footer-disclaimer">Not independently audited.</span></p>
+  </footer>
+
+  <!-- ============ ENTRY EDITOR ============ -->
+  <dialog id="entryDialog" aria-labelledby="entryDialogTitle">
+    <form id="entryForm" method="dialog" novalidate>
+      <h2 id="entryDialogTitle">Add entry</h2>
+      <input type="hidden" id="entryId">
+      <label class="field">
+        <span>Site or app name</span>
+        <input id="entrySite" maxlength="2000" type="text" required autocomplete="off" spellcheck="false" placeholder="Example: Example Bank">
+      </label>
+      <label class="field">
+        <span>Username or email</span>
+        <input id="entryUsername" maxlength="2000" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@example.com">
+      </label>
+      <div class="field">
+              <label for="entryPassword">Password</label>
+              <div class="field-row">
+                <input id="entryPassword" maxlength="2000" type="password" required autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+          <button id="entryRevealBtn" class="btn btn-ghost" type="button" aria-pressed="false">Show</button>
+          <button id="entryGenerateBtn" class="btn btn-ghost" type="button">Generate</button>
+        </div>
+            </div>
+      <div class="meter" aria-hidden="true"><span id="entryMeterBar"></span></div>
+      <p id="entryMeterText" class="meter-text" role="status"></p>
+      <label class="field">
+        <span>Website URL <em>(optional)</em></span>
+        <input id="entryUrl" maxlength="2000" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com">
+      </label>
+      <label class="field">
+        <span>Notes <em>(optional)</em></span>
+        <textarea id="entryNotes" maxlength="10000" rows="3" placeholder="Security questions, recovery codes location…"></textarea>
+      </label>
+      <label class="check">
+        <input id="entryFavorite" type="checkbox">
+        <span>Mark as favorite</span>
+      </label>
+      <p id="entryError" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" type="button" id="entryCancelBtn">Cancel</button>
+        <button class="btn btn-primary" type="submit" id="entrySaveBtn">Save entry</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ GENERATOR ============ -->
+  <dialog id="generatorDialog" aria-labelledby="generatorTitle">
+    <h2 id="generatorTitle">Password generator</h2>
+    <p class="form-note">Generated with your browser's secure random source. Nothing is stored unless you save it as an entry.</p>
+    <label class="field">
+      <span>Length: <strong id="genLengthLabel">20</strong></span>
+      <input id="genLength" type="range" min="8" max="64" value="20">
+    </label>
+    <fieldset class="checks">
+      <legend>Include</legend>
+      <label class="check"><input type="checkbox" id="genUpper" checked><span>Uppercase A–Z</span></label>
+      <label class="check"><input type="checkbox" id="genLower" checked><span>Lowercase a–z</span></label>
+      <label class="check"><input type="checkbox" id="genDigits" checked><span>Numbers 0–9</span></label>
+      <label class="check"><input type="checkbox" id="genSymbols" checked><span>Symbols !@#$…</span></label>
+    </fieldset>
+    <div class="field">
+              <label for="genOutput">Generated password</label>
+              <div class="field-row">
+                <input id="genOutput" class="secret-output" type="text" readonly autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+        <button id="genCopyBtn" class="btn btn-ghost" type="button">Copy</button>
+        <button id="genRegenBtn" class="btn btn-ghost" type="button">New one</button>
+      </div>
+            </div>
+    <p class="hint">Clipboard clearing is best effort and may be blocked by your browser. Clear it manually when needed.</p>
+    <p id="genError" class="form-error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button class="btn btn-ghost" type="button" id="genCloseBtn">Close</button>
+      <button class="btn btn-primary" type="button" id="genUseBtn">Use for new entry</button>
+    </div>
+  </dialog>
+
+  <!-- ============ SETTINGS ============ -->
+  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+    <h2 id="settingsTitle">Vault settings</h2>
+    <form id="settingsForm" novalidate>
+      <label class="field">
+        <span>Auto-lock after inactivity</span>
+        <select id="settingAutolock">
+          <option value="30">30 seconds</option>
+          <option value="60">1 minute</option>
+          <option value="120" selected>2 minutes</option>
+          <option value="300">5 minutes</option>
+          <option value="600">10 minutes</option>
+
+        </select>
+      </label>
+      <label class="field">
+        <span>Clear clipboard after copying</span>
+        <select id="settingClipboard">
+          <option value="10">10 seconds</option>
+          <option value="30" selected>30 seconds</option>
+          <option value="60">1 minute</option>
+        </select>
+      </label>
+      <hr class="rule">
+      <h3>Change master password</h3>
+      <p class="form-note">Re-encrypts the vault with a new key. Your entries stay the same.</p>
+      <label class="field">
+        <span>Current master password</span>
+        <input id="changeCurrent" maxlength="1024" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>New master password</span>
+        <input id="changeNew" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" minlength="12" maxlength="1024">
+      </label>
+      <label class="field">
+        <span>Confirm new master password</span>
+        <input id="changeConfirm" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+      </label>
+      <p id="settingsError" class="form-error" role="alert" hidden></p>
+      <p id="settingsOk" class="form-ok" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" type="button" id="settingsCloseBtn">Close</button>
+        <button class="btn btn-primary" type="submit">Save settings</button>
+      </div>
+    </form>
+    <hr class="rule">
+    <h3>Danger zone</h3>
+    <p class="form-note">Deleting the vault permanently erases all entries on this device. There is no recovery. Export an encrypted backup first if you need one.</p>
+    <label class="field">
+      <span>Type DELETE to confirm</span>
+      <input id="deleteConfirm" type="text" autocomplete="off" spellcheck="false" placeholder="DELETE">
+    </label>
+    <button id="deleteVaultBtn" class="btn btn-danger" type="button" disabled>Delete vault permanently</button>
+  </dialog>
+
+  <div id="creationFeedback" class="creation-feedback" aria-hidden="true" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 12 4 4L19 6"/></svg><span>Vault created</span></div>
+
+  <!-- ============ HELP / SECURITY ============ -->
+  <dialog id="helpDialog" aria-labelledby="helpTitle">
+    <div class="security-heading"><span class="security-emblem"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/><path class="shield-check" d="m8 12 3 3 5-6"/></svg></span><div><p class="security-eyebrow">PRIVACY &amp; SECURITY</p><h2 id="helpTitle" tabindex="-1" autofocus>Private by design</h2></div></div><p class="security-intro">Your browser. Your key. Know the boundaries.</p>
+    <div class="security-carousel" role="region" aria-roledescription="carousel" aria-label="Privacy and security information">
+    <div class="help-body" id="securitySlides">
+      <section class="security-card" role="group" aria-roledescription="slide"><h3>Encrypted before saving</h3><p>Logins, passwords, notes, and settings are encrypted together using AES-256-GCM. Only ciphertext, a random salt, and encryption parameters are saved in local storage or backups. No master password or separate password verifier is stored.</p></section>
+      <section class="security-card" role="group" aria-roledescription="slide"><h3>Your master password is the key</h3><p>PBKDF2-SHA-256 with 600,000 iterations derives a non-exportable encryption key from your master password and a random 16-byte salt. A fresh 12-byte nonce is used for each save. After derivation, the app clears the master-password field and retains only the key while unlocked.</p></section>
+      <section class="security-card" role="group" aria-roledescription="slide"><h3>DevTools and memory</h3><p>Saved data is encrypted, but an unlocked vault necessarily has readable secrets in memory. DevTools, malicious extensions, malware, or someone controlling this device can read them. Masking a password is not encryption. Locking clears the interface and releases key and plaintext references; JavaScript cannot guarantee memory erasure.</p></section>
+      <section class="security-card" role="group" aria-roledescription="slide"><h3>Local, not synced</h3><p>There are no accounts, analytics, remote scripts, or cloud backups. The app makes no background network requests after its files load. A restrictive content security policy reduces some attack paths; it is not protection from compromised page code or a compromised device. Use a trusted browser and HTTPS.</p></section>
+      <section class="security-card" role="group" aria-roledescription="slide"><h3>Backups and recovery</h3><p>Clearing browser data, using a different browser profile, or losing this device can lose the vault. Export encrypted backups regularly. A forgotten master password cannot be reset. Someone with a backup can guess passwords offline, so choose a long, unique, random passphrase.</p></section>
+      <section class="security-card" role="group" aria-roledescription="slide"><h3>Lock and clipboard</h3><p>The vault locks on inactivity, when hidden, and on navigation. Clipboard clearing is best effort; browsers may block it, and clipboard history may keep copies. Moving to another tab locks this vault. A clipboard timer may clear newer clipboard content, too.</p></section>
+      <section class="security-card" role="group" aria-roledescription="slide"><h3>Before using it for critical accounts</h3><p>This is a custom, unaudited application, not a professionally audited password manager. Use a mature, independently audited manager for critical credentials. Keep your GitHub account protected with two-factor authentication: anyone who can modify the deployed code can compromise a future unlock.</p></section>
+    </div>
+    <div class="security-navigation">
+      <button id="securityPrev" class="btn btn-ghost security-arrow" type="button" aria-label="Previous security card" aria-controls="securitySlides"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>
+      <div id="securityDots" class="security-dots" role="group" aria-label="Choose security card"></div>
+      <button id="securityNext" class="btn btn-ghost security-arrow" type="button" aria-label="Next security card" aria-controls="securitySlides"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10 5 7 7-7 7"/></svg></button>
+    </div>
+    <p id="securityPosition" class="security-position" role="status" aria-live="polite" aria-atomic="true"></p>
+    </div>
+    <div class="dialog-actions">
+      <button class="btn btn-primary" type="button" id="helpCloseBtn">Got it</button>
+    </div>
+  </dialog>
+
+  <!-- ============ CONFIRM ============ -->
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle">Are you sure?</h2>
+    <p id="confirmText"></p>
+    <div class="dialog-actions">
+      <button class="btn btn-ghost" type="button" id="confirmCancelBtn">Cancel</button>
+      <button class="btn btn-danger" type="button" id="confirmOkBtn">Confirm</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  </div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,899 @@
+import { startIntro, skipIntro } from './intro.js';
+import { createSession, seal, open, parseEnvelope, generate, safeUrl, randomInt, MAX_BACKUP_BYTES } from './crypto.js';
+
+// Module scope is not a security boundary: an unlocked browser can inspect plaintext.
+// No master password is retained after key derivation. No secrets are logged.
+const $ = id => document.getElementById(id);
+const STORAGE_KEY = 'vault.v1';
+let data = null;
+let session = null;
+let expectedRaw = null;
+let pendingImport = null;
+let epoch = 0;
+let busy = false;
+let failures = 0;
+let retryAfter = 0;
+let idleDeadline = 0;
+let idleTimer;
+let toastTimer;
+let clipboardTimer;
+let clipboardOwned = false;
+let confirmFn = null;
+let pageMotionTimer;
+let creationTimer;
+let dialPosition = 0;
+let dialAngle = 0;
+
+let dialPointer = null;
+let dialGesture = null;
+const reveals = new Map();
+
+function toast(message) {
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5500);
+}
+function error(id, message = '') {
+  $(id).textContent = message;
+  $(id).hidden = !message;
+}
+function readStorage() { return localStorage.getItem(STORAGE_KEY); }
+function inspectStorage() {
+  const raw = readStorage();
+  if (raw !== null) parseEnvelope(raw); // Fail closed: never treat corrupt data as an empty vault.
+  return raw;
+}
+function showLocked() {
+  const wasOpen = document.body.dataset.state === 'open';
+  cancelPageMotion();
+  document.body.dataset.state = 'locked';
+  clearTimeout(creationTimer);
+  $('creationFeedback').hidden = true;
+  $('lockScreen').hidden = false;
+  $('vaultScreen').hidden = true;
+  $('lockStateText').textContent = 'Locked';
+  $('lockState').classList.remove('unlocked');
+  $('lockState').setAttribute('aria-label', 'Locked — enter master password');
+  $('lockState').title = 'Enter master password';
+  $('setupForm').hidden = true;
+  $('unlockForm').hidden = true;
+  $('storageError').hidden = true;
+  $('recoverBtn').hidden = true;
+  $('cancelImportBtn').hidden = !pendingImport;
+  try {
+    const raw = pendingImport ? readStorage() : inspectStorage();
+    $('setupForm').hidden = !!raw || !!pendingImport;
+    $('unlockForm').hidden = !raw && !pendingImport;
+    $('lockTitle').textContent = pendingImport ? 'Bring it back.' : raw ? 'Welcome back.' : 'Your own vault.';
+    $('lockLede').textContent = pendingImport
+      ? 'Use the backup’s key. Nothing changes until it opens.'
+      : raw ? 'Your key. Your eyes only.'
+      : 'One key. Everything worth keeping.';
+  } catch {
+    error('storageError', 'Browser storage is unavailable or the saved vault is damaged. Do not clear site data. You can download the stored file for safekeeping or restore a known-good encrypted backup.');
+    $('recoverBtn').hidden = false;
+  }
+  $('lockState').disabled = $('setupForm').hidden && $('unlockForm').hidden;
+  dialPointer = null;
+  dialGesture = null;
+  $('dialControl').classList.remove('turning');
+  setDial();
+  // The private page is already hidden and its DOM cleared before this entrance.
+  if (wasOpen && canAnimatePages()) {
+    $('lockScreen').classList.add('page-returning');
+    pageMotionTimer = setTimeout(cancelPageMotion, 360);
+  }
+}
+function clearSecrets() {
+  for (const dialog of document.querySelectorAll('dialog')) dialog.close();
+  for (const status of document.querySelectorAll('.operation-status')) { status.hidden = true; status.textContent = ''; }
+  for (const form of document.querySelectorAll('form')) form.reset();
+  for (const input of document.querySelectorAll('input, textarea')) {
+    if (!['checkbox', 'range'].includes(input.type)) input.value = '';
+  }
+  for (const id of ['setupPassword', 'setupConfirm', 'unlockPassword', 'entryPassword']) $(id).type = 'password';
+  for (const id of ['setupShow', 'setupConfirmShow', 'unlockShow', 'entryRevealBtn']) {
+    setRevealLabel($(id), false);
+    $(id).setAttribute('aria-pressed', 'false');
+  }
+  for (const timer of reveals.values()) clearTimeout(timer);
+  reveals.clear();
+  $('entryList').replaceChildren();
+  for (const id of ['statTotal', 'statFav', 'statAttention']) $(id).textContent = '0';
+  $('ledgerCount').textContent = '0 entries';
+  $('setupMeterBar').style.transform = 'scaleX(0)';
+  $('entryMeterBar').style.transform = 'scaleX(0)';
+  $('entryMeterText').textContent = '';
+  $('confirmText').textContent = '';
+  confirmFn = null;
+  for (const id of ['entryError', 'settingsError', 'unlockError', 'setupError', 'settingsOk']) error(id);
+}
+function clearClipboard() {
+  clearTimeout(clipboardTimer);
+  if (!clipboardOwned) return;
+  clipboardOwned = false;
+  navigator.clipboard?.writeText('').catch(() => {
+    toast('Clipboard could not be cleared. Clear it manually if you copied a password.');
+  });
+}
+function lock(message = '') {
+  epoch++; // Invalidate all outstanding crypto operations before dropping references.
+  data = null;
+  session = null;
+  expectedRaw = null;
+  pendingImport = null;
+  clearTimeout(idleTimer);
+  idleDeadline = 0;
+  clearClipboard();
+  clearSecrets();
+  showLocked();
+  if (message) toast(message);
+}
+function resetIdle() {
+  clearTimeout(idleTimer);
+  if (!data) return;
+  idleDeadline = Date.now() + data.settings.autoLockSec * 1000;
+  idleTimer = setTimeout(() => lock('Vault auto-locked.'), data.settings.autoLockSec * 1000);
+  updateCountdown();
+}
+function updateCountdown() {
+  if (!data) return;
+  const remaining = Math.max(0, Math.ceil((idleDeadline - Date.now()) / 1000));
+  $('autolockCountdown').textContent = `${remaining}s`;
+  if (!remaining) lock('Vault auto-locked.');
+}
+function canAnimatePages() {
+  return document.body.dataset.input === 'pointer' && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+function cancelPageMotion() {
+  clearTimeout(pageMotionTimer);
+  const screen = $('lockScreen');
+  screen.classList.remove('page-opening', 'page-returning');
+  screen.hidden = document.body.dataset.state === 'open';
+  screen.inert = false;
+  screen.removeAttribute('aria-hidden');
+  for (const name of ['--door-left', '--door-top', '--door-width']) screen.style.removeProperty(name);
+  $('vaultScreen').classList.remove('page-entering');
+}
+function showUnlocked() {
+  const animate = canAnimatePages();
+  // Move the actual cleared authentication page, never a screenshot or clone.
+  const rect = animate ? $('lockScreen').getBoundingClientRect() : null;
+  cancelPageMotion();
+  document.body.dataset.state = 'open';
+  $('lockScreen').hidden = !animate;
+  if (animate) {
+    const screen = $('lockScreen');
+    screen.inert = true;
+    screen.setAttribute('aria-hidden', 'true');
+    screen.style.setProperty('--door-left', `${rect.left}px`);
+    screen.style.setProperty('--door-top', `${rect.top}px`);
+    screen.style.setProperty('--door-width', `${rect.width}px`);
+    screen.classList.add('page-opening');
+    $('vaultScreen').classList.add('page-entering');
+    pageMotionTimer = setTimeout(cancelPageMotion, 720);
+  }
+  $('vaultScreen').hidden = false;
+  $('lockStateText').textContent = 'Unlocked';
+  $('lockState').classList.add('unlocked');
+  $('lockState').disabled = false;
+  $('lockState').setAttribute('aria-label', 'Unlocked — lock vault');
+  $('lockState').title = 'Lock vault';
+  render();
+  resetIdle();
+  $('searchInput').focus();
+}
+function ensureCurrent(token) {
+  if (token !== epoch) throw new Error('The vault was locked. Unlock it and try again.');
+}
+// Web Locks serializes cooperating tabs; the ciphertext comparison catches stale sessions.
+async function writeEnvelope(envelope, previous, token) {
+  return navigator.locks.request('vault-storage-write', () => {
+    ensureCurrent(token);
+    if (readStorage() !== previous) {
+      lock('The vault changed in another tab. Unlock the latest version before saving.');
+      throw new Error('Another tab changed the vault. Your change was not saved.');
+    }
+    const raw = JSON.stringify(envelope);
+    localStorage.setItem(STORAGE_KEY, raw);
+    return raw;
+  });
+}
+async function commit(nextData, nextSession = session) {
+  const token = epoch;
+  const previous = expectedRaw;
+  const encrypted = await seal(nextData, nextSession);
+  ensureCurrent(token);
+  const raw = await writeEnvelope(encrypted, previous, token);
+  ensureCurrent(token);
+  data = nextData;
+  session = nextSession;
+  expectedRaw = raw;
+  resetIdle();
+  render();
+}
+async function task(errorId, work) {
+  if (busy) { toast('Please wait for the current operation to finish.'); return; }
+  busy = true;
+  document.body.dataset.busy = 'true';
+  const form = errorId ? $(errorId).closest('form') : null;
+  const activeButton = form?.querySelector('button[type="submit"]');
+  const originalLabel = activeButton?.textContent;
+  const progress = form?.querySelector('.operation-status');
+  const messages = { setupError: 'Creating encrypted vault…', unlockError: 'Decrypting vault…', entryError: 'Encrypting and saving…', settingsError: 'Saving encrypted settings…' };
+  if (activeButton) { activeButton.textContent = messages[errorId] || 'Working…'; activeButton.setAttribute('aria-busy', 'true'); }
+  if (progress) { progress.textContent = 'Keep this tab open while this finishes.'; progress.hidden = false; }
+  const submitButtons = [...document.querySelectorAll('button[type="submit"]')];
+  submitButtons.forEach(button => { button.disabled = true; });
+  try { await work(); }
+  catch (err) {
+    const message = ['QuotaExceededError', 'SecurityError'].includes(err.name)
+      ? 'Browser storage could not save this change. Free space or allow site storage, then try again. Keep an encrypted backup.'
+      : err.message || 'The operation failed. Try again.';
+    if (errorId && !$(errorId).parentElement.closest('[hidden]') && (!$(errorId).closest('dialog') || $(errorId).closest('dialog').open)) {
+      error(errorId, message);
+      $(errorId).setAttribute('tabindex', '-1');
+      $(errorId).focus();
+    }
+    else toast(message);
+  } finally {
+    busy = false;
+    delete document.body.dataset.busy;
+    submitButtons.forEach(button => { button.disabled = false; });
+    if (activeButton) { activeButton.textContent = originalLabel; activeButton.removeAttribute('aria-busy'); }
+    if (progress) { progress.hidden = true; progress.textContent = ''; }
+  }
+}
+function passwordQuality(password) {
+  if (!password) return { level: 0, label: 'Use a long, unique password or generate one.' };
+  const common = /^(password|qwerty|letmein|welcome|admin|123456|abc123)/i.test(password);
+  const repeated = /^(.)\1+$/.test(password) || new Set(password).size < 4;
+  let level = password.length >= 20 ? 4 : password.length >= 16 ? 3 : password.length >= 12 ? 2 : 1;
+  if (common || repeated || password.length < 8) level = 1;
+  return { level, label: ['','Easy to guess. Generate a longer password.', 'Longer is better. Avoid familiar words and patterns.', 'Good length. Make sure it is unique.', 'Long password. Make sure it is unique.'][level] };
+}
+function paintMeter(bar, label, password) {
+  const quality = passwordQuality(password);
+  $(bar).style.transform = `scaleX(${quality.level / 4})`;
+  $(bar).style.background = quality.level < 2 ? 'var(--danger)' : quality.level < 3 ? 'var(--warn)' : 'var(--ok)';
+  $(label).textContent = quality.label;
+}
+function needsAttention(entry) {
+  return passwordQuality(entry.password).level < 2 || data.entries.some(other => other.id !== entry.id && other.password === entry.password);
+}
+function node(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+function render() {
+  const focusedRow = document.activeElement?.closest('.entry');
+  const focusedId = focusedRow?.dataset.id;
+  const focusedAction = document.activeElement?.dataset.action;
+  const focusedMore = document.activeElement?.classList.contains('entry-more-toggle');
+  const expandedIds = new Set([...document.querySelectorAll('.entry-more[open]')].map(details => details.closest('.entry').dataset.id));
+  for (const timer of reveals.values()) clearTimeout(timer);
+  reveals.clear();
+  const list = $('entryList');
+  list.replaceChildren();
+  if (!data) return;
+  const query = $('searchInput').value.trim().toLowerCase();
+  const filter = $('filterSelect').value;
+  const shown = data.entries.filter(entry =>
+    (filter !== 'favorites' || entry.favorite) && (filter !== 'weak' || needsAttention(entry)) &&
+    [entry.site, entry.username, entry.url, entry.notes].some(text => text.toLowerCase().includes(query)),
+  );
+  const sort = $('sortSelect').value;
+  shown.sort((a, b) => sort === 'site' ? a.site.localeCompare(b.site) : sort === 'created' ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt);
+  $('statTotal').textContent = data.entries.length;
+  $('statTotalLabel').textContent = data.entries.length === 1 ? 'entry' : 'entries';
+  $('statFav').textContent = data.entries.filter(entry => entry.favorite).length;
+  $('statAttention').textContent = data.entries.filter(needsAttention).length;
+  $('ledgerCount').textContent = `${shown.length} of ${data.entries.length} ${data.entries.length === 1 ? 'entry' : 'entries'}`;
+  $('emptyState').hidden = !!shown.length;
+  $('emptyTitle').textContent = data.entries.length ? 'Nothing matches' : 'Your first login belongs here.';
+  $('emptyText').textContent = data.entries.length ? 'Try a different search or filter.' : 'Add a login, generate a unique password, and keep it encrypted in your vault.';
+  $('emptyAddBtn').hidden = !!data.entries.length;
+  for (const entry of shown) {
+    const row = node('li', 'entry');
+    row.dataset.id = entry.id;
+    const main = node('div', 'entry-main');
+    const name = node('h3', 'entry-site', entry.site);
+    if (entry.favorite) name.append(node('span', 'badge fav', 'Favorite'));
+    if (needsAttention(entry)) name.append(node('span', 'badge warn', 'Weak or reused'));
+    main.append(name, node('p', 'entry-user', entry.username || 'No username'), node('p', 'entry-meta', `Updated ${new Date(entry.updatedAt).toLocaleDateString()}`));
+    const secret = node('div', 'entry-secret');
+    secret.append(node('code', '', '••••••••••••'));
+    main.append(secret);
+    if (entry.notes) {
+      const details = node('details', 'entry-notes');
+      details.append(node('summary', '', 'Notes'), node('p', '', entry.notes));
+      main.append(details);
+    }
+    const actions = node('div', 'entry-actions');
+    const more = node('details', 'entry-more');
+    more.open = expandedIds.has(entry.id);
+    const toggle = node('summary', 'btn btn-ghost btn-sm entry-more-toggle', 'More');
+    toggle.setAttribute('aria-label', `More actions: ${entry.site}`);
+    const extra = node('div', 'entry-extra-actions');
+    more.append(toggle, extra);
+    const buttons = [['copy-password', 'Copy password'], ['reveal', 'Show'], ['edit', 'Edit'], ['copy-username', 'Copy username']];
+    if (entry.url) buttons.push(['visit', 'Open site']);
+    buttons.push(['favorite', entry.favorite ? 'Unfavorite' : 'Favorite'], ['delete', 'Delete']);
+    for (const [action, label] of buttons) {
+      const button = node('button', 'btn btn-ghost btn-sm', label);
+      button.type = 'button';
+      button.dataset.action = action;
+      button.setAttribute('aria-label', `${label}: ${entry.site}`);
+      if (action === 'reveal') button.setAttribute('aria-pressed', 'false');
+      if (['copy-password', 'reveal', 'edit'].includes(action)) actions.append(button);
+      else extra.append(button);
+    }
+    actions.append(more);
+    if (entry.id === focusedId) {
+      if (focusedAction) actions.querySelector(`[data-action="${focusedAction}"]`)?.setAttribute('data-restore-focus', '');
+      else if (focusedMore) toggle.setAttribute('data-restore-focus', '');
+    }
+    row.append(main, actions);
+    list.append(row);
+  }
+  list.querySelector('[data-restore-focus]')?.focus({ preventScroll: true });
+}
+async function copy(text, label) {
+  if (!navigator.clipboard) throw new Error('Clipboard is unavailable. Reveal the password and copy it manually.');
+  try { await navigator.clipboard.writeText(text); }
+  catch { throw new Error('Clipboard permission was denied. Reveal the password and copy it manually.'); }
+  clipboardOwned = true;
+  clearTimeout(clipboardTimer);
+  const seconds = data?.settings.clipboardSec || 30;
+  clipboardTimer = setTimeout(clearClipboard, seconds * 1000);
+  // An async clipboard write completing after lock must be cleared, too.
+  if (!data) clearClipboard();
+  toast(`${label} copied. Clipboard clearing in ${seconds}s is best effort; your browser may block it.`);
+}
+function confirmAction(title, text, fn) {
+  $('confirmTitle').textContent = title;
+  $('confirmText').textContent = text;
+  confirmFn = fn;
+  $('confirmDialog').showModal();
+}
+function openEditor(entry = null) {
+  if (!data) return;
+  $('entryForm').reset();
+  $('entryId').value = entry?.id || '';
+  $('entryDialogTitle').textContent = entry ? 'Edit entry' : 'Add entry';
+  for (const field of ['Site', 'Username', 'Password', 'Url', 'Notes']) $('entry' + field).value = entry?.[field.toLowerCase()] || '';
+  $('entryFavorite').checked = entry?.favorite || false;
+  $('entryPassword').type = 'password';
+  $('entryRevealBtn').textContent = 'Show';
+  $('entryRevealBtn').setAttribute('aria-pressed', 'false');
+  paintMeter('entryMeterBar', 'entryMeterText', $('entryPassword').value);
+  error('entryError');
+  $('entryDialog').showModal();
+}
+function generateOutput() {
+  const sets = [];
+  if ($('genUpper').checked) sets.push('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+  if ($('genLower').checked) sets.push('abcdefghijklmnopqrstuvwxyz');
+  if ($('genDigits').checked) sets.push('0123456789');
+  if ($('genSymbols').checked) sets.push('!@#$%^&*()-_=+[]{}<>?');
+  $('genLengthLabel').textContent = $('genLength').value;
+  try {
+    $('genOutput').value = generate(Number($('genLength').value), sets);
+    error('genError');
+    $('genCopyBtn').disabled = false;
+    $('genUseBtn').disabled = false;
+  } catch (err) {
+    $('genOutput').value = '';
+    error('genError', err.message);
+    $('genCopyBtn').disabled = true;
+    $('genUseBtn').disabled = true;
+  }
+}
+function download(raw, name = 'vault-backup') {
+  if (!raw) throw new Error('No saved vault is available.');
+  const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+  const link = node('a');
+  link.href = url;
+  link.download = `${name}-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function buildDial() {
+  const ns = 'http://www.w3.org/2000/svg';
+  for (let i = 0; i < 100; i++) {
+    const angle = i / 100 * Math.PI * 2;
+    const line = document.createElementNS(ns, 'line');
+    const radius = i % 10 === 0 ? 79 : i % 5 === 0 ? 82 : 85;
+    for (const [attr, value] of Object.entries({ x1: 100 + Math.sin(angle) * radius, y1: 100 - Math.cos(angle) * radius, x2: 100 + Math.sin(angle) * 89, y2: 100 - Math.cos(angle) * 89 })) line.setAttribute(attr, value);
+    $('dialTicks').append(line);
+    if (i % 10 === 0) {
+      const text = document.createElementNS(ns, 'text');
+      text.textContent = i;
+      text.setAttribute('x', '100');
+      text.setAttribute('y', '34');
+      text.setAttribute('transform', `rotate(${i * 3.6} 100 100)`);
+      $('dialNumbers').append(text);
+    }
+  }
+  const control = $('dialControl');
+  let tapToFocus = false;
+  const move = event => {
+    const rect = control.getBoundingClientRect();
+    const angle = Math.atan2(event.clientX - rect.left - rect.width / 2, -(event.clientY - rect.top - rect.height / 2)) * 180 / Math.PI;
+    setDialPosition(Math.round(((angle + 360) % 360) / 3.6) % 100);
+  };
+  control.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    tapToFocus = false;
+    dialPointer = event.pointerId;
+    dialGesture = { x: event.clientX, y: event.clientY, moved: false };
+    control.setPointerCapture(event.pointerId);
+    control.classList.add('turning');
+    control.focus({ preventScroll: true });
+    move(event);
+  });
+  control.addEventListener('pointermove', event => {
+    if (event.pointerId !== dialPointer) return;
+    if (dialGesture && Math.hypot(event.clientX - dialGesture.x, event.clientY - dialGesture.y) > 8) dialGesture.moved = true;
+    move(event);
+  });
+  const end = () => { dialPointer = null; dialGesture = null; control.classList.remove('turning'); };
+  control.addEventListener('pointerup', event => {
+    tapToFocus = event.pointerId === dialPointer && dialGesture && !dialGesture.moved;
+    end();
+  });
+  // Use the trusted click after touch's compatibility focus, so it cannot steal
+  // focus back from the password input or dismiss a mobile virtual keyboard.
+  control.addEventListener('click', () => {
+    if (tapToFocus) focusMasterPassword(true);
+    tapToFocus = false;
+  });
+  control.addEventListener('pointercancel', () => { tapToFocus = false; end(); });
+  control.addEventListener('lostpointercapture', end);
+  control.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); focusMasterPassword(false); return; }
+    const steps = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 10, PageDown: -10 };
+    if (event.key in steps || event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      setDialPosition(event.key === 'Home' ? 0 : event.key === 'End' ? 99 : Math.max(0, Math.min(99, dialPosition + steps[event.key])));
+    }
+  });
+}
+function setDialPosition(value, animate = false, angle = value * 3.6) {
+  dialPosition = value;
+  dialAngle = angle;
+  $('dialControl').dataset.motion = animate ? 'typing' : 'direct';
+  $('dialNeedle').style.transform = `rotate(${angle}deg)`;
+  document.querySelector('.dial-hub').style.transform = `rotate(${angle}deg)`;
+  $('dialControl').setAttribute('aria-valuenow', String(value));
+  $('dialControl').setAttribute('aria-valuetext', `${value}, visual only`);
+}
+function setDial() {
+  setDialPosition(0);
+}
+function turnDialForTyping() {
+  // Independent random sign and broad travel: small nudges, half turns, and
+  // occasional full spins. Never derive decorative movement from a secret.
+  const direction = randomInt(2) ? 1 : -1;
+  const band = randomInt(4);
+  const distance = band === 0 ? 18 + randomInt(55) : band === 3 ? 300 + randomInt(241) : 85 + randomInt(186);
+  const angle = dialAngle + direction * distance;
+  const value = ((Math.round(angle / 3.6) % 100) + 100) % 100;
+  setDialPosition(value, true, angle);
+}
+function wireSecurityCarousel() {
+  const dialog = $('helpDialog');
+  const slides = [...dialog.querySelectorAll('.security-card')];
+  let index = 0;
+  let touchStart = null;
+  const dots = slides.map((slide, i) => {
+    const button = node('button', 'security-dot');
+    button.type = 'button';
+    button.setAttribute('aria-label', `Card ${i + 1}: ${slide.querySelector('h3').textContent}`);
+    button.setAttribute('aria-controls', 'securitySlides');
+    button.addEventListener('click', () => show(i));
+    $('securityDots').append(button);
+    return button;
+  });
+  function show(next) {
+    const previous = index;
+    index = (next + slides.length) % slides.length;
+    $('securitySlides').dataset.direction = next < previous ? 'previous' : 'next';
+    slides.forEach((slide, i) => {
+      const active = i === index;
+      slide.classList.toggle('is-active', active);
+      slide.inert = !active;
+      slide.setAttribute('aria-hidden', String(!active));
+      slide.setAttribute('aria-label', `${i + 1} of ${slides.length}`);
+      dots[i].setAttribute('aria-pressed', String(active));
+    });
+    $('securityPosition').textContent = `${index + 1} / ${slides.length} — ${slides[index].querySelector('h3').textContent}`;
+  }
+  $('securityPrev').addEventListener('click', () => show(index - 1));
+  $('securityNext').addEventListener('click', () => show(index + 1));
+  dialog.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    show(event.key === 'Home' ? 0 : event.key === 'End' ? slides.length - 1 : index + (event.key === 'ArrowRight' ? 1 : -1));
+  });
+  $('securitySlides').addEventListener('pointerdown', event => {
+    if (event.pointerType === 'touch' && event.isPrimary) touchStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
+  });
+  $('securitySlides').addEventListener('pointerup', event => {
+    if (touchStart?.id !== event.pointerId) return;
+    const dx = event.clientX - touchStart.x;
+    const dy = event.clientY - touchStart.y;
+    touchStart = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) show(index + (dx < 0 ? 1 : -1));
+  });
+  $('securitySlides').addEventListener('pointercancel', () => { touchStart = null; });
+  dialog.addEventListener('close', () => { touchStart = null; });
+  show(0);
+  return () => { touchStart = null; show(0); dialog.scrollTop = 0; };
+}
+function setRevealLabel(button, show) {
+  const label = show ? 'Hide' : 'Show';
+  const text = button.querySelector('.eye-label');
+  if (text) {
+    text.textContent = label;
+    const input = $(button.id === 'setupShow' ? 'setupPassword' : button.id === 'setupConfirmShow' ? 'setupConfirm' : 'unlockPassword');
+    button.setAttribute('aria-label', `${label} ${document.querySelector(`label[for="${input.id}"]`).textContent.toLowerCase()}`);
+  } else button.textContent = label;
+}
+function celebrateCreation(rect) {
+  if (document.body.dataset.input !== 'pointer' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const feedback = $('creationFeedback');
+  feedback.style.left = `${rect.left}px`;
+  feedback.style.top = `${rect.top}px`;
+  feedback.style.width = `${rect.width}px`;
+  feedback.style.height = `${rect.height}px`;
+  feedback.hidden = false;
+  clearTimeout(creationTimer);
+  creationTimer = setTimeout(() => { feedback.hidden = true; }, 1000);
+}
+function focusMasterPassword(pointer) {
+  const input = !$('unlockForm').hidden ? $('unlockPassword') : !$('setupForm').hidden ? $('setupPassword') : null;
+  if (!input || data) return;
+  input.focus({ preventScroll: true });
+  input.scrollIntoView({ block: 'center', behavior: pointer && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' });
+}
+
+function wire() {
+  // Keyboard focus and keyboard-triggered UI stay immediate; pointer motion is optional.
+  document.addEventListener('pointerdown', () => { document.body.dataset.input = 'pointer'; }, { capture: true, passive: true });
+  document.addEventListener('keydown', () => { document.body.dataset.input = 'keyboard'; cancelPageMotion(); }, { capture: true });
+  for (const form of document.querySelectorAll('form')) {
+    const status = node('p', 'operation-status');
+    status.setAttribute('role', 'status');
+    status.hidden = true;
+    form.append(status);
+  }
+  // Associate summary errors with their fields; keep passwords out of validation messages.
+  for (const [formId, errorId] of [['setupForm', 'setupError'], ['unlockForm', 'unlockError'], ['entryForm', 'entryError'], ['settingsForm', 'settingsError']]) {
+    for (const input of $(formId).querySelectorAll('input:not([type="hidden"]), textarea, select')) input.setAttribute('aria-describedby', errorId);
+  }
+  document.addEventListener('toggle', event => {
+    if (!event.target.matches('.entry-more') || !event.target.open) return;
+    for (const details of document.querySelectorAll('.entry-more[open]')) if (details !== event.target) details.open = false;
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    const openMore = document.querySelector('.entry-more[open]');
+    if (openMore) { openMore.open = false; openMore.querySelector('summary').focus(); }
+  });
+  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', event => {
+    if (event.matches) { $('creationFeedback').hidden = true; cancelPageMotion(); }
+  });
+  $('vaultScreen').addEventListener('animationend', event => {
+    if (event.target === $('vaultScreen') && event.animationName === 'manager-zoom-in') cancelPageMotion();
+  });
+  buildDial();
+  for (const [inputId, buttonId] of [['setupPassword', 'setupShow'], ['setupConfirm', 'setupConfirmShow'], ['unlockPassword', 'unlockShow'], ['entryPassword', 'entryRevealBtn']]) {
+    $(buttonId).addEventListener('click', () => {
+      const show = $(inputId).type === 'password';
+      $(inputId).type = show ? 'text' : 'password';
+      setRevealLabel($(buttonId), show);
+      $(buttonId).setAttribute('aria-pressed', String(show));
+    });
+    if (inputId !== 'entryPassword') $(inputId).addEventListener('input', turnDialForTyping);
+  }
+  $('setupPassword').addEventListener('input', () => paintMeter('setupMeterBar', 'setupMeterText', $('setupPassword').value));
+  $('entryPassword').addEventListener('input', () => paintMeter('entryMeterBar', 'entryMeterText', $('entryPassword').value));
+  $('setupForm').addEventListener('submit', event => {
+    event.preventDefault();
+    task('setupError', async () => {
+      error('setupError');
+      let password = $('setupPassword').value;
+      if (password.length < 12) throw new Error('Use at least 12 characters. A long, randomly chosen passphrase is better.');
+      if (password !== $('setupConfirm').value) throw new Error('Master passwords do not match.');
+      const token = epoch;
+      const previous = inspectStorage();
+      if (previous) throw new Error('A vault already exists. Unlock it or restore a backup instead.');
+      const nextSession = await createSession(password);
+      password = null;
+      $('setupPassword').value = '';
+      $('setupConfirm').value = '';
+      const next = { entries: [], settings: { autoLockSec: 120, clipboardSec: 30 } };
+      const encrypted = await seal(next, nextSession);
+      ensureCurrent(token);
+      const raw = await writeEnvelope(encrypted, previous, token);
+      ensureCurrent(token);
+      session = nextSession;
+      data = next;
+      expectedRaw = raw;
+      const buttonRect = $('setupSubmit').getBoundingClientRect();
+      clearSecrets();
+      showUnlocked();
+      celebrateCreation(buttonRect);
+      toast('Vault created. Save an encrypted backup after adding your logins.');
+    });
+  });
+  $('unlockForm').addEventListener('submit', event => {
+    event.preventDefault();
+    task('unlockError', async () => {
+      error('unlockError');
+      if (Date.now() < retryAfter) throw new Error(`Wait ${Math.ceil((retryAfter - Date.now()) / 1000)} seconds before trying again.`);
+      const token = epoch;
+      const previous = readStorage();
+      const imported = pendingImport;
+      const blob = imported || parseEnvelope(previous);
+      let password = $('unlockPassword').value;
+      $('unlockPassword').value = '';
+      $('unlockPassword').type = 'password';
+      let result;
+      try { result = await open(blob, password); }
+      catch {
+        ensureCurrent(token);
+        failures++;
+        retryAfter = Date.now() + Math.min(30, 2 ** Math.min(failures - 1, 5)) * 1000;
+        throw new Error('Could not unlock. Check the master password; a damaged backup also cannot be decrypted.');
+      } finally { password = null; }
+      ensureCurrent(token);
+      if (readStorage() !== previous) { lock(); throw new Error('The saved vault changed. Unlock it again.'); }
+      // A verified backup is only installed after successful decryption and validation.
+      const raw = imported ? await writeEnvelope(imported, previous, token) : previous;
+      ensureCurrent(token);
+      data = result.data;
+      session = result.session;
+      expectedRaw = raw;
+      pendingImport = null;
+      failures = 0;
+      retryAfter = 0;
+      clearSecrets();
+      showUnlocked();
+      toast(imported ? 'Encrypted backup restored.' : 'Vault unlocked.');
+    });
+  });
+  $('lockState').addEventListener('click', event => {
+    if (data) lock('Vault locked.');
+    else focusMasterPassword(event.detail !== 0);
+  });
+  const resetSecurityCarousel = wireSecurityCarousel();
+  $('helpBtn').addEventListener('click', () => { resetSecurityCarousel(); $('helpDialog').showModal(); });
+  $('helpCloseBtn').addEventListener('click', () => $('helpDialog').close());
+  $('importBtn').addEventListener('click', () => $('importFile').click());
+  $('cancelImportBtn').addEventListener('click', () => { pendingImport = null; $('unlockPassword').value = ''; showLocked(); });
+  $('importFile').addEventListener('change', event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    task(null, async () => {
+      if (file.size > MAX_BACKUP_BYTES) throw new Error('Backup exceeds the 4 MB limit. Choose a Vault JSON backup.');
+      const token = epoch;
+      const envelope = parseEnvelope(await file.text());
+      ensureCurrent(token);
+      const begin = () => {
+        pendingImport = envelope;
+        error('unlockError');
+        showLocked();
+        $('unlockPassword').focus();
+      };
+      if (readStorage() !== null) confirmAction('Replace the local vault?', 'Download a backup of the existing vault first if you need it. Nothing will be replaced until the selected backup is successfully unlocked.', begin);
+      else begin();
+    });
+  });
+  $('recoverBtn').addEventListener('click', () => task(null, async () => download(readStorage(), 'vault-recovery')));
+  $('exportBtn').addEventListener('click', () => task(null, async () => {
+    download(inspectStorage());
+    toast('Encrypted backup downloaded. Keep it and your master password safe.');
+  }));
+  $('newEntryBtn').addEventListener('click', () => openEditor());
+  $('emptyAddBtn').addEventListener('click', () => openEditor());
+  $('entryCancelBtn').addEventListener('click', () => $('entryDialog').close());
+  $('entryDialog').addEventListener('close', () => {
+    $('entryForm').reset();
+    $('entryId').value = '';
+    $('entryPassword').value = '';
+    $('entryPassword').type = 'password';
+    $('entryMeterText').textContent = '';
+  });
+  $('entryForm').addEventListener('submit', event => {
+    event.preventDefault();
+    task('entryError', async () => {
+      error('entryError');
+      if (!data) throw new Error('Unlock the vault first.');
+      const site = $('entrySite').value.trim();
+      const password = $('entryPassword').value;
+      if (!site || !password) throw new Error('Enter a site name and password.');
+      let url = $('entryUrl').value.trim();
+      if (url) {
+        if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url;
+        url = safeUrl(url);
+        if (!url) throw new Error('Use an http or https website URL without embedded credentials.');
+      }
+      const id = $('entryId').value;
+      const next = structuredClone(data);
+      const existing = next.entries.find(entry => entry.id === id);
+      if (id && !existing) throw new Error('Entry no longer exists. Close this form and try again.');
+      const entry = {
+        id: existing?.id || crypto.randomUUID(), site, password,
+        username: $('entryUsername').value.trim(), url,
+        notes: $('entryNotes').value, favorite: $('entryFavorite').checked,
+        createdAt: existing?.createdAt || Date.now(), updatedAt: Date.now(),
+      };
+      if (existing) next.entries[next.entries.indexOf(existing)] = entry;
+      else next.entries.push(entry);
+      await commit(next);
+      $('entryDialog').close();
+      toast('Entry saved and encrypted.');
+    });
+  });
+  $('entryList').addEventListener('click', event => {
+    const button = event.target.closest('button[data-action]');
+    if (!button || !data) return;
+    const row = button.closest('.entry');
+    const entry = data.entries.find(item => item.id === row.dataset.id);
+    if (!entry) return;
+    const action = button.dataset.action;
+    if (action === 'reveal') {
+      const hide = () => {
+        row.querySelector('code').textContent = '••••••••••••';
+        button.textContent = 'Show';
+        button.setAttribute('aria-pressed', 'false');
+        reveals.delete(entry.id);
+      };
+      const revealed = button.getAttribute('aria-pressed') === 'true';
+      clearTimeout(reveals.get(entry.id));
+      if (revealed) hide();
+      else {
+        row.querySelector('code').textContent = entry.password;
+        button.textContent = 'Hide';
+        button.setAttribute('aria-pressed', 'true');
+        reveals.set(entry.id, setTimeout(hide, 10000));
+      }
+    } else if (action.startsWith('copy-')) task(null, () => copy(action === 'copy-password' ? entry.password : entry.username, action === 'copy-password' ? 'Password' : 'Username'));
+    else if (action === 'visit') {
+      const url = safeUrl(entry.url);
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    } else if (action === 'edit') openEditor(entry);
+    else if (action === 'favorite') task(null, async () => {
+      const next = structuredClone(data);
+      const item = next.entries.find(item => item.id === entry.id);
+      item.favorite = !item.favorite;
+      item.updatedAt = Date.now();
+      await commit(next);
+    });
+    else if (action === 'delete') confirmAction('Delete this entry?', `“${entry.site}” will be removed from this vault. Existing backups will still contain it.`, () => task(null, async () => {
+      const next = structuredClone(data);
+      next.entries = next.entries.filter(item => item.id !== entry.id);
+      await commit(next);
+      toast('Entry deleted.');
+    }));
+  });
+  for (const id of ['searchInput', 'filterSelect', 'sortSelect']) $(id).addEventListener('input', render);
+  $('generatorBtn').addEventListener('click', () => { generateOutput(); $('generatorDialog').showModal(); });
+  for (const id of ['genLength', 'genUpper', 'genLower', 'genDigits', 'genSymbols']) $(id).addEventListener('input', generateOutput);
+  $('genRegenBtn').addEventListener('click', generateOutput);
+  $('genCopyBtn').addEventListener('click', () => task(null, () => copy($('genOutput').value, 'Generated password')));
+  $('genCloseBtn').addEventListener('click', () => $('generatorDialog').close());
+  $('generatorDialog').addEventListener('close', () => { $('genOutput').value = ''; });
+  $('genUseBtn').addEventListener('click', () => {
+    const password = $('genOutput').value;
+    $('generatorDialog').close();
+    openEditor();
+    $('entryPassword').value = password;
+    paintMeter('entryMeterBar', 'entryMeterText', password);
+  });
+  $('entryGenerateBtn').addEventListener('click', () => {
+    $('entryPassword').value = generate();
+    paintMeter('entryMeterBar', 'entryMeterText', $('entryPassword').value);
+  });
+  $('settingsBtn').addEventListener('click', () => {
+    $('settingsForm').reset();
+    $('settingAutolock').value = data.settings.autoLockSec;
+    $('settingClipboard').value = data.settings.clipboardSec;
+    $('deleteConfirm').value = '';
+    $('deleteVaultBtn').disabled = true;
+    error('settingsError');
+    error('settingsOk');
+    $('settingsDialog').showModal();
+  });
+  $('settingsCloseBtn').addEventListener('click', () => $('settingsDialog').close());
+  $('settingsDialog').addEventListener('close', () => {
+    for (const id of ['changeCurrent', 'changeNew', 'changeConfirm', 'deleteConfirm']) $(id).value = '';
+    $('deleteVaultBtn').disabled = true;
+  });
+  $('settingsForm').addEventListener('submit', event => {
+    event.preventDefault();
+    task('settingsError', async () => {
+      error('settingsError');
+      error('settingsOk');
+      const token = epoch;
+      const next = structuredClone(data);
+      next.settings = { autoLockSec: Number($('settingAutolock').value), clipboardSec: Number($('settingClipboard').value) };
+      let nextSession = session;
+      let current = $('changeCurrent').value;
+      let password = $('changeNew').value;
+      let confirm = $('changeConfirm').value;
+      if (current || password || confirm) {
+        if (!current || !password || !confirm) throw new Error('Fill all three password fields, or leave them empty to save only settings.');
+        if (password.length < 12) throw new Error('New master password must have at least 12 characters.');
+        if (password !== confirm) throw new Error('New master passwords do not match.');
+        try { await open(parseEnvelope(expectedRaw), current); }
+        catch { throw new Error('Current master password is incorrect.'); }
+        ensureCurrent(token);
+        nextSession = await createSession(password);
+        ensureCurrent(token);
+      }
+      current = password = confirm = null;
+      await commit(next, nextSession);
+      for (const id of ['changeCurrent', 'changeNew', 'changeConfirm']) $(id).value = '';
+      error('settingsOk', 'Settings saved. If you changed the master password, export a new backup. Old backups still use the old password.');
+    });
+  });
+  $('deleteConfirm').addEventListener('input', () => { $('deleteVaultBtn').disabled = $('deleteConfirm').value !== 'DELETE'; });
+  $('deleteVaultBtn').addEventListener('click', () => {
+    if ($('deleteConfirm').value !== 'DELETE' || !data) return;
+    $('settingsDialog').close();
+    confirmAction('Delete the local vault?', 'All entries in this browser will be removed. Encrypted backups are not deleted.', () => task(null, async () => {
+      const token = epoch;
+      await navigator.locks.request('vault-storage-write', () => {
+        ensureCurrent(token);
+        if (readStorage() !== expectedRaw) { lock(); throw new Error('The vault changed in another tab. Unlock it before deleting.'); }
+        localStorage.removeItem(STORAGE_KEY);
+      });
+      lock('Local vault deleted.');
+    }));
+  });
+  $('confirmCancelBtn').addEventListener('click', () => { confirmFn = null; $('confirmDialog').close(); });
+  $('confirmDialog').addEventListener('cancel', () => { confirmFn = null; });
+  $('confirmOkBtn').addEventListener('click', () => {
+    const fn = confirmFn;
+    confirmFn = null;
+    $('confirmDialog').close();
+    fn?.();
+  });
+  for (const eventName of ['pointerdown', 'keydown']) document.addEventListener(eventName, () => {
+    // Check expiry before accepting an interaction after browser sleep.
+    if (data && Date.now() >= idleDeadline) lock('Vault auto-locked.');
+    else if (data) resetIdle();
+  }, { capture: true, passive: true });
+  document.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && data) {
+      event.preventDefault();
+      $('searchInput').focus();
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) lock(data ? 'Vault locked when the tab was hidden.' : '');
+  });
+  window.addEventListener('pagehide', () => lock());
+  window.addEventListener('storage', event => {
+    if (event.key === STORAGE_KEY || event.key === null) lock('Saved vault changed in another tab. Unlock the latest version.');
+  });
+  setInterval(updateCountdown, 1000);
+}
+
+if (!window.isSecureContext || !globalThis.crypto?.subtle || !crypto.randomUUID || !navigator.locks) {
+  skipIntro();
+  $('main').textContent = 'Vault needs a recent browser and HTTPS. Enable Enforce HTTPS in GitHub Pages settings. For local testing use http://localhost.';
+} else {
+  wire();
+  showLocked();
+  startIntro(() => { $('dialControl').focus({ preventScroll: true }); });
+}

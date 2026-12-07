@@ -1,0 +1,20 @@
+{
+  "name": "vault-local-password-manager",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A static, browser-local encrypted password vault for GitHub Pages.",
+  "scripts": {
+    "dev": "node scripts/serve.js",
+    "build": "node scripts/build.js",
+    "test": "node --test tests/crypto.test.js",
+    "test:e2e": "playwright test",
+    "check": "node --check app.js && node --check intro.js && node --check crypto.js && npm test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
+    "@sparticuz/chromium": "158.0.0",
+    "lighthouse": "13.7.0"
+  }
+}
