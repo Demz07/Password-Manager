@@ -912,3 +912,35 @@ test('browser-autofill styling keeps the eye visible, separate and usable withou
   await expect(page.locator('#vaultScreen')).toBeVisible();
   await expect(page.locator('#unlockPassword')).toHaveValue('');
 });
+
+test('entry form does not replay its entrance when switching between typing and clicking fields', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await create(page);
+  await page.locator('#newEntryBtn').click();
+  const dialog = page.locator('#entryDialog');
+  await expect(dialog).toHaveCSS('transform', 'none');
+  await dialog.evaluate(el => {
+    window.entryMotionRestarts = [];
+    el.addEventListener('animationstart', event => {
+      if (event.target === el) window.entryMotionRestarts.push(event.animationName);
+    });
+  });
+  for (const [id, value] of [['entrySite', 'Stable form'], ['entryUsername', 'synthetic user'], ['entryPassword', secret], ['entryNotes', 'Synthetic note']]) {
+    await page.locator(`#${id}`).click();
+    await page.locator(`#${id}`).pressSequentially(value);
+    await page.keyboard.press('Tab');
+  }
+  // Force the saving state to remain visible long enough to inspect it.
+  await page.evaluate(() => {
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    crypto.subtle.encrypt = async (...args) => { await new Promise(resolve => setTimeout(resolve, 600)); return encrypt(...args); };
+  });
+  await page.locator('#entrySaveBtn').click();
+  await expect(page.locator('#entrySaveBtn')).toBeDisabled();
+  await expect(dialog).toHaveCSS('transform', 'none');
+  await expect(dialog).toHaveCSS('opacity', '1');
+  expect(await page.evaluate(() => window.entryMotionRestarts)).toEqual([]);
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('.entry h3')).toHaveText('Stable form');
+  await expect(page.locator('#entryPassword')).toHaveValue('');
+});
