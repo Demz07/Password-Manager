@@ -15,6 +15,10 @@ let passwordImportVersion = 0;
 let epoch = 0;
 let busy = false;
 let entryStep = 0;
+let entryView = 'cards';
+let tooltipAnchor = null;
+let tooltipTimer;
+let tooltipDismissed = false;
 let failures = 0;
 let retryAfter = 0;
 let idleDeadline = 0;
@@ -84,6 +88,7 @@ function showLocked() {
   setDial();
 }
 function clearSecrets() {
+  hideActionTooltip();
   resetPasswordImport();
   showEntryStep(0, false);
   selectSettingsSection('Preferences');
@@ -148,6 +153,7 @@ function updateCountdown() {
 // Freeze entrance modality for this opening. Global input modality changes on
 // every keystroke/click and must not restart a dialog or backdrop animation.
 function openModal(dialog) {
+  hideActionTooltip();
   if (dialog.open) return;
   dialog.dataset.entrance = document.body.dataset.input === 'pointer' ? 'pointer' : 'keyboard';
   dialog.classList.remove('instant-close');
@@ -291,7 +297,108 @@ function node(tag, className, text) {
   if (text !== undefined) element.textContent = text;
   return element;
 }
+// Static SVG paths only: never parse markup from an entry or use HTML sinks.
+const actionIcons = {
+  copy: ['M9 9h11v11H9z', 'M5 15H3V3h12v2'],
+  eye: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z', 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'],
+  hidden: ['m3 3 18 18', 'M10.6 5.1 12 5c6.5 0 10 7 10 7a21 21 0 0 1-3 3.8', 'M6.5 6.5A23 23 0 0 0 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3', 'M10 10a3 3 0 0 0 4 4'],
+  edit: ['m15 5 4 4', 'm4 16-1 5 5-1L21 7a2.8 2.8 0 0 0-4-4Z'],
+  more: ['M5 12h.01M12 12h.01M19 12h.01'],
+  user: ['M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0', 'M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2'],
+  visit: ['M14 3h7v7', 'm21 3-11 11', 'M10 3H3v18h18v-7'],
+  star: ['m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z'],
+  delete: ['M3 6h18', 'M9 6V3h6v3', 'm5 6 1 15h12l1-15', 'M10 10v7m4-7v7'],
+  cards: ['M3 3h18v7H3z', 'M3 14h18v7H3z'],
+  list: ['M8 5h13M8 12h13M8 19h13', 'M3 5h.01M3 12h.01M3 19h.01'],
+};
+function setIconControl(control, icon, label, context = '', filled = false) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [key, value] of Object.entries({ viewBox: '0 0 24 24', width: '19', height: '19', fill: filled ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': icon === 'more' ? '3' : '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' })) svg.setAttribute(key, value);
+  for (const path of actionIcons[icon]) {
+    const shape = document.createElementNS(svg.namespaceURI, 'path');
+    shape.setAttribute('d', path);
+    svg.append(shape);
+  }
+  control.replaceChildren(svg);
+  control.dataset.tooltip = label;
+  control.setAttribute('aria-label', context ? `${label}: ${context}` : label);
+  if (tooltipAnchor === control) showActionTooltip(control);
+}
+function hideActionTooltip() {
+  clearTimeout(tooltipTimer);
+  if (tooltipAnchor) {
+    const ids = (tooltipAnchor.getAttribute('aria-describedby') || '').split(' ').filter(id => id && id !== 'actionTooltip');
+    if (ids.length) tooltipAnchor.setAttribute('aria-describedby', ids.join(' '));
+    else tooltipAnchor.removeAttribute('aria-describedby');
+  }
+  tooltipAnchor = null;
+  $('actionTooltip').hidden = true;
+  $('actionTooltip').textContent = '';
+}
+function showActionTooltip(anchor) {
+  hideActionTooltip();
+  if (tooltipDismissed || !anchor.isConnected || !data) return;
+  const rect = anchor.getBoundingClientRect();
+  const region = $('main').getBoundingClientRect();
+  if (rect.bottom <= region.top || rect.top >= region.bottom || rect.right <= 0 || rect.left >= innerWidth) return;
+  tooltipAnchor = anchor;
+  const tip = $('actionTooltip');
+  tip.textContent = anchor.dataset.tooltip;
+  anchor.setAttribute('aria-describedby', `${anchor.getAttribute('aria-describedby') || ''} actionTooltip`.trim());
+  tip.hidden = false;
+  const box = tip.getBoundingClientRect();
+  tip.style.left = `${Math.max(8, Math.min(innerWidth - box.width - 8, rect.left + (rect.width - box.width) / 2))}px`;
+  tip.style.top = `${rect.top - box.height - 8 >= 8 ? rect.top - box.height - 8 : Math.min(innerHeight - box.height - 8, rect.bottom + 8)}px`;
+}
+function wireActionTooltips() {
+  let touch = false;
+  const tip = $('actionTooltip');
+  const scheduleHide = () => {
+    clearTimeout(tooltipTimer);
+    tooltipTimer = setTimeout(() => {
+      if (!tooltipAnchor?.matches(':focus-visible') && !tip.matches(':hover')) hideActionTooltip();
+    }, 150);
+  };
+  document.addEventListener('pointerdown', event => {
+    touch = event.pointerType === 'touch';
+    tooltipDismissed = false;
+    if (touch || !event.target.closest('[data-tooltip], #actionTooltip')) hideActionTooltip();
+  }, { passive: true });
+  document.addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
+    const anchor = event.target.closest('[data-tooltip]');
+    if (anchor && !anchor.contains(event.relatedTarget)) {
+      if (document.body.dataset.input === 'keyboard' && tooltipAnchor === document.activeElement) return;
+      tooltipDismissed = false;
+      showActionTooltip(anchor);
+    }
+  });
+  document.addEventListener('pointerout', event => {
+    const anchor = event.target.closest('[data-tooltip]');
+    if (anchor && !anchor.contains(event.relatedTarget) && !tip.contains(event.relatedTarget)) scheduleHide();
+  });
+  document.addEventListener('focusin', event => {
+    const anchor = event.target.closest('[data-tooltip]');
+    if (anchor && (!touch || anchor.matches(':focus-visible'))) showActionTooltip(anchor);
+  });
+  document.addEventListener('focusout', event => { if (event.target.closest('[data-tooltip]')) hideActionTooltip(); });
+  document.addEventListener('keydown', event => {
+    tooltipDismissed = event.key === 'Escape';
+    if (tooltipDismissed) hideActionTooltip();
+  });
+  tip.addEventListener('pointerenter', () => clearTimeout(tooltipTimer));
+  tip.addEventListener('pointerleave', scheduleHide);
+  document.addEventListener('scroll', event => {
+    if (event.target === tip) return;
+    // Keyboard focus can scroll its button into view before the scroll event.
+    // Keep that tooltip attached; dismiss hover-only tooltips on scrolling.
+    if (tooltipAnchor && tooltipAnchor === document.activeElement) showActionTooltip(tooltipAnchor);
+    else hideActionTooltip();
+  }, { capture: true, passive: true });
+  window.addEventListener('resize', hideActionTooltip, { passive: true });
+}
 function render() {
+  hideActionTooltip();
   if (data) $('tabLockHint').textContent = data.settings.lockOnHide !== false ? 'Locks when you switch tabs.' : 'Stays unlocked across tabs until inactivity lock.';
   const focusedRow = document.activeElement?.closest('.entry');
   const focusedId = focusedRow?.dataset.id;
@@ -301,6 +408,7 @@ function render() {
   for (const timer of reveals.values()) clearTimeout(timer);
   reveals.clear();
   const list = $('entryList');
+  list.dataset.view = entryView;
   list.replaceChildren();
   if (!data) return;
   const query = $('searchInput').value.trim().toLowerCase();
@@ -339,18 +447,19 @@ function render() {
     const actions = node('div', 'entry-actions');
     const more = node('details', 'entry-more');
     more.open = expandedIds.has(entry.id);
-    const toggle = node('summary', 'btn btn-ghost btn-sm entry-more-toggle', 'More');
-    toggle.setAttribute('aria-label', `More actions: ${entry.site}`);
+    const toggle = node('summary', 'btn btn-ghost btn-sm icon-btn entry-more-toggle');
+    setIconControl(toggle, 'more', 'More actions', entry.site);
     const extra = node('div', 'entry-extra-actions');
     more.append(toggle, extra);
-    const buttons = [['copy-password', 'Copy password'], ['reveal', 'Show'], ['edit', 'Edit'], ['copy-username', 'Copy username']];
-    if (entry.url) buttons.push(['visit', 'Open site']);
-    buttons.push(['favorite', entry.favorite ? 'Unfavorite' : 'Favorite'], ['delete', 'Delete']);
-    for (const [action, label] of buttons) {
-      const button = node('button', 'btn btn-ghost btn-sm', label);
+    const buttons = [['copy-password', 'Copy password', 'copy'], ['reveal', 'Show password', 'eye'], ['edit', 'Edit entry', 'edit'], ['copy-username', 'Copy username', 'user']];
+    if (entry.url) buttons.push(['visit', 'Open website', 'visit']);
+    buttons.push(['favorite', entry.favorite ? 'Remove favorite' : 'Add favorite', 'star'], ['delete', 'Delete entry', 'delete']);
+    for (const [action, label, icon] of buttons) {
+      const button = node('button', 'btn btn-ghost btn-sm icon-btn');
+      setIconControl(button, icon, label, entry.site, action === 'favorite' && entry.favorite);
       button.type = 'button';
       button.dataset.action = action;
-      button.setAttribute('aria-label', `${label}: ${entry.site}`);
+      if (action === 'favorite') button.setAttribute('aria-pressed', String(entry.favorite));
       if (action === 'reveal') button.setAttribute('aria-pressed', 'false');
       if (['copy-password', 'reveal', 'edit'].includes(action)) actions.append(button);
       else extra.append(button);
@@ -767,6 +876,18 @@ function focusMasterPassword(pointer) {
 }
 
 function wire() {
+  wireActionTooltips();
+  for (const [id, view] of [['entryCardsView', 'cards'], ['entryListView', 'list']]) {
+    const button = $(id);
+    setIconControl(button, view, view === 'cards' ? 'Card view' : 'List view');
+    button.addEventListener('click', () => {
+      if (entryView === view) return;
+      entryView = view;
+      $('entryCardsView').setAttribute('aria-pressed', String(view === 'cards'));
+      $('entryListView').setAttribute('aria-pressed', String(view === 'list'));
+      render();
+    });
+  }
   // Keyboard focus and keyboard-triggered UI stay immediate; pointer motion is optional.
   document.addEventListener('pointerdown', () => { document.body.dataset.input = 'pointer'; }, { capture: true, passive: true });
   document.addEventListener('keydown', () => { document.body.dataset.input = 'keyboard'; cancelPageMotion(); }, { capture: true });
@@ -969,7 +1090,7 @@ function wire() {
     if (action === 'reveal') {
       const hide = () => {
         row.querySelector('code').textContent = '••••••••••••';
-        button.textContent = 'Show';
+        setIconControl(button, 'eye', 'Show password', entry.site);
         button.setAttribute('aria-pressed', 'false');
         reveals.delete(entry.id);
       };
@@ -978,7 +1099,7 @@ function wire() {
       if (revealed) hide();
       else {
         row.querySelector('code').textContent = entry.password;
-        button.textContent = 'Hide';
+        setIconControl(button, 'hidden', 'Hide password', entry.site);
         button.setAttribute('aria-pressed', 'true');
         reveals.set(entry.id, setTimeout(hide, 10000));
       }
@@ -1116,6 +1237,7 @@ function wire() {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      hideActionTooltip();
       // Locked or authenticating sessions must still invalidate pending work.
       if (!data || data.settings.lockOnHide !== false) lock(data ? 'Vault locked when the tab was hidden.' : '');
     } else if (data && Date.now() >= idleDeadline) {

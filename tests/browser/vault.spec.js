@@ -1296,3 +1296,160 @@ test('expired background sessions cannot complete pending encrypted saves when t
   expect(await raw(page)).toBe(before);
   await expect(page.locator('#entryPassword')).toHaveValue('');
 });
+
+test('entry tools are icon-only, tooltips support pointer/keyboard and Escape, reveal labels stay in sync', async ({ page }) => {
+  await create(page); await add(page);
+  const icons = page.locator('.entry-actions button, .entry-more-toggle');
+  for (const button of await icons.all()) {
+    expect(await button.textContent()).toBe('');
+    await expect(button.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+    expect(await button.getAttribute('aria-label')).toBeTruthy();
+  }
+  const copy = page.locator('[data-action="copy-password"]');
+  await copy.hover();
+  const tip = page.locator('#actionTooltip');
+  await expect(tip).toHaveText('Copy password');
+  await expect(copy).toHaveAttribute('aria-describedby', 'actionTooltip');
+  await tip.hover();
+  await page.waitForTimeout(200);
+  await expect(tip).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tip).toBeHidden();
+  await copy.focus();
+  await page.keyboard.press('Tab');
+  const reveal = page.locator('[data-action="reveal"]');
+  await expect(reveal).toBeFocused();
+  await expect(tip).toHaveText('Show password');
+  await page.keyboard.press('Enter');
+  await expect(reveal).toHaveAccessibleName('Hide password: Example account');
+  await expect(reveal.locator('svg')).toHaveCount(1);
+  await expect(tip).toHaveText('Hide password');
+  await expect(page.locator('.entry code')).toHaveText(secret);
+  await page.keyboard.press('Enter');
+  await expect(reveal).toHaveAccessibleName('Show password: Example account');
+  await expect(tip).toHaveText('Show password');
+  await page.locator('.entry-more-toggle').focus();
+  await page.keyboard.press('Enter');
+  await page.locator('[data-action="favorite"]').focus();
+  await expect(tip).toHaveText('Add favorite');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-action="favorite"]')).toBeFocused();
+  await expect(page.locator('[data-action="favorite"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(tip).toHaveText('Remove favorite');
+  await page.keyboard.press('Escape');
+  await expect(tip).toBeHidden();
+  await expect(page.locator('.entry-more-toggle')).toBeFocused();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test('card/list display switches preserve entries and filters without writing or leaving passwords revealed', async ({ page }) => {
+  await create(page); await add(page, 'First synthetic account'); await add(page, 'Second synthetic account');
+  const before = await raw(page);
+  await expect(page.locator('#entryCardsView')).toHaveAttribute('aria-pressed', 'true');
+  const cardHeight = await page.locator('.entry').first().evaluate(el => el.getBoundingClientRect().height);
+  await page.locator('[data-action="reveal"]').first().click();
+  await expect(page.locator('.entry code').first()).toHaveText(secret);
+  await page.locator('#entryListView').click();
+  await expect(page.locator('#entryListView')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#entryCardsView')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#entryList')).toHaveAttribute('data-view', 'list');
+  await expect(page.locator('.entry')).toHaveCount(2);
+  await expect(page.locator('.entry code').first()).not.toHaveText(secret);
+  expect(await page.locator('.entry').first().evaluate(el => el.getBoundingClientRect().height)).toBeLessThan(cardHeight);
+  await page.locator('#searchInput').fill('First synthetic');
+  await expect(page.locator('.entry')).toHaveCount(1);
+  await expect(page.locator('#entryList')).toHaveAttribute('data-view', 'list');
+  await page.locator('#entryCardsView').click();
+  await expect(page.locator('.entry')).toHaveCount(1);
+  await expect(page.locator('#searchInput')).toHaveValue('First synthetic');
+  await expect(page.locator('#entryList')).toHaveAttribute('data-view', 'cards');
+  expect(await raw(page)).toBe(before);
+  await page.locator('#searchInput').fill('');
+  await page.locator('#entryListView').focus();
+  await page.keyboard.press('Space');
+  await expect(page.locator('#entryListView')).toHaveAttribute('aria-pressed', 'true');
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test('icon targets and viewport tooltips fit both displays on small screens and clear on scroll or lock', async ({ page }) => {
+  await create(page); await add(page);
+  for (const [width, height] of [[1440, 900], [390, 844], [320, 568], [667, 375]]) {
+    await page.setViewportSize({ width, height });
+    for (const view of ['entryCardsView', 'entryListView']) {
+      await page.locator(`#${view}`).click();
+      await page.locator('.entry-more-toggle').click();
+      for (const control of await page.locator('.entry-actions .icon-btn, .entry-display .icon-btn').all()) {
+        await page.keyboard.press('Shift');
+        await page.locator('#lockState').focus();
+        await control.focus();
+        await expect(page.locator('#actionTooltip')).toBeVisible();
+        const rect = await control.boundingBox();
+        expect(rect.width).toBeGreaterThanOrEqual(44);
+        expect(rect.height).toBeGreaterThanOrEqual(44);
+        const tip = await page.locator('#actionTooltip').boundingBox();
+        expect(tip.x).toBeGreaterThanOrEqual(0);
+        expect(tip.x + tip.width).toBeLessThanOrEqual(width);
+        expect(tip.y).toBeGreaterThanOrEqual(0);
+        expect(tip.y + tip.height).toBeLessThanOrEqual(height);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.keyboard.press('Escape');
+    }
+  }
+  await page.locator('#lockState').focus();
+  await page.locator('[data-action="copy-password"]').hover();
+  await expect(page.locator('#actionTooltip')).toBeVisible();
+  await page.locator('#main').evaluate(el => el.dispatchEvent(new Event('scroll')));
+  await expect(page.locator('#actionTooltip')).toBeHidden();
+  await page.locator('[data-action="reveal"]').focus();
+  await expect(page.locator('#actionTooltip')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await expect(page.locator('#actionTooltip')).toBeHidden();
+  await expect(page.locator('#actionTooltip')).toHaveText('');
+  await expect(page.locator('#entryList')).toBeEmpty();
+});
+
+test('list-view icon controls still copy, open safe websites and confirm before deleting', async ({ page }) => {
+  await create(page);
+  await page.locator('#newEntryBtn').click();
+  await page.locator('#entrySite').fill('Icon action test');
+  await page.locator('#entryUsername').fill('synthetic@example.invalid');
+  await page.locator('#entryUrl').fill('https://example.invalid/');
+  await page.locator('#entryNextBtn').click();
+  await page.locator('#entryPassword').fill(secret);
+  await page.locator('#entryNextBtn').click();
+  await page.locator('#entrySaveBtn').click();
+  await expect(page.locator('#entryDialog')).toBeHidden();
+  await page.locator('#entryListView').click();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.syntheticCopied = value; } } });
+    window.open = (...args) => { window.syntheticVisit = args; return null; };
+  });
+  await page.locator('[data-action="copy-password"]').click();
+  await expect.poll(() => page.evaluate(() => window.syntheticCopied)).toBe(secret);
+  await page.locator('.entry-more-toggle').click();
+  await page.locator('[data-action="copy-username"]').click();
+  await expect.poll(() => page.evaluate(() => window.syntheticCopied)).toBe('synthetic@example.invalid');
+  await page.locator('[data-action="visit"]').click();
+  expect(await page.evaluate(() => window.syntheticVisit)).toEqual(['https://example.invalid/', '_blank', 'noopener,noreferrer']);
+  await page.locator('[data-action="delete"]').click();
+  await expect(page.locator('#confirmTitle')).toHaveText('Delete this entry?');
+  await expect(page.locator('#actionTooltip')).toBeHidden();
+  await page.locator('#confirmCancelBtn').click();
+  await expect(page.locator('.entry')).toHaveCount(1);
+});
+
+test('touch users can switch display and reveal/remask using icon controls without sticky hover tooltips', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await create(page); await add(page, 'Synthetic'.repeat(60));
+  await page.locator('#entryListView').tap();
+  await expect(page.locator('#entryList')).toHaveAttribute('data-view', 'list');
+  await page.locator('[data-action="reveal"]').tap();
+  await expect(page.locator('.entry code')).toHaveText(secret);
+  await page.locator('[data-action="reveal"]').tap();
+  await expect(page.locator('.entry code')).not.toHaveText(secret);
+  await expect(page.locator('#actionTooltip')).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await context.close();
+});
