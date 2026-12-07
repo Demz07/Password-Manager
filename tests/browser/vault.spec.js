@@ -354,7 +354,7 @@ test('actual safe page opens only after success, manager zooms in, and locking c
   await expect(page.locator('#lockScreen')).toHaveClass(/page-opening/);
   await expect(page.locator('#lockScreen')).toHaveAttribute('inert');
   await expect(page.locator('#lockScreen')).toHaveAttribute('aria-hidden', 'true');
-  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('animation-name', 'authentication-page-open');
+  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('animation-name', 'safe-panel-zoom-out');
   await expect(page.locator('#vaultScreen')).toHaveCSS('animation-name', 'manager-zoom-in');
   await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('pointer-events', 'none');
   await expect(page.locator('#lockScreen')).toHaveCSS('position', 'static');
@@ -367,7 +367,7 @@ test('actual safe page opens only after success, manager zooms in, and locking c
   await expect(page.locator('#lockScreen')).not.toHaveAttribute('inert');
   await expect(page.locator('#lockScreen')).not.toHaveAttribute('aria-hidden');
   await expect(page.locator('#entryList')).toBeEmpty();
-  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('animation-name', 'authentication-page-return');
+  await expect(page.locator('#lockScreen .safe-door')).toHaveCSS('animation-name', 'none');
   await page.locator('#unlockPassword').fill('wrong synthetic password');
   await page.locator('#unlockSubmit').click();
   await expect(page.locator('#unlockError')).toBeVisible();
@@ -651,7 +651,7 @@ test('only the safe panel opens smoothly and resizing cancels its frozen geometr
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await create(page);
   const panel = page.locator('#lockScreen .safe-door');
-  await expect(panel).toHaveCSS('animation-duration', '0.76s');
+  await expect(panel).toHaveCSS('animation-duration', '0.6s');
   await expect(page.locator('#lockScreen')).toHaveCSS('animation-name', 'none');
   await expect(page.locator('#lockScreen')).toHaveCSS('transform', 'none');
   await expect(page.locator('#main')).toHaveCSS('transform', 'none');
@@ -683,4 +683,36 @@ test('entire returning lockScreen is centered on the screen when it fits', async
     expect(geometry.scrollHeight).toBeLessThanOrEqual(viewport.height);
     expect(geometry.scrollWidth).toBeLessThanOrEqual(viewport.width);
   }
+});
+
+test('taller safe exits with a centered uniform zoom only and keeps its layout size', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await create(page);
+  const geometry = await page.locator('.safe-door').evaluate(panel => {
+    const animation = panel.getAnimations().find(a => a.animationName === 'safe-panel-zoom-out');
+    animation.pause();
+    const frames = [0, 300, 600].map(time => {
+      animation.currentTime = time;
+      const rect = panel.getBoundingClientRect();
+      const m = new DOMMatrix(getComputedStyle(panel).transform);
+      return { width: panel.offsetWidth, height: panel.offsetHeight, centerX: rect.x + rect.width / 2, centerY: rect.y + rect.height / 2, sx: m.m11, sy: m.m22, rotation: [m.m12, m.m21, m.m13, m.m23, m.m31, m.m32], perspective: m.m34 };
+    });
+    return { frames, frozenWidth: parseFloat(panel.style.getPropertyValue('--door-width')), frozenHeight: parseFloat(panel.style.getPropertyValue('--door-height')), frozenCopy: parseFloat(panel.style.getPropertyValue('--door-copy-height')), copyHeight: panel.querySelector('.lock-copy').getBoundingClientRect().height / frames.at(-1).sy };
+  });
+  expect(geometry.frames[0].height).toBeGreaterThanOrEqual(660);
+  for (const frame of geometry.frames) {
+    expect(frame.width).toBeCloseTo(geometry.frozenWidth, 0);
+    expect(frame.height).toBeCloseTo(geometry.frozenHeight, 0);
+    expect(frame.sx).toBeCloseTo(frame.sy, 5);
+    expect(frame.rotation).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(frame.perspective).toBe(0);
+    expect(frame.centerX).toBeCloseTo(geometry.frames[0].centerX, 1);
+    expect(frame.centerY).toBeCloseTo(geometry.frames[0].centerY, 1);
+  }
+  expect(geometry.frames.at(-1).sx).toBeCloseTo(.9, 4);
+  expect(geometry.copyHeight).toBeCloseTo(geometry.frozenCopy, 0);
+  await page.locator('#lockState').click();
+  await expect(page.locator('.safe-door')).toHaveCSS('animation-name', 'none');
+  await expect(page.locator('#lockScreen')).toBeVisible();
 });

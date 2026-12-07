@@ -140,3 +140,11 @@ Reviewed desktop, tablet, phone, 320px phone and short landscape captures. Added
 ## Entire authentication section centered in the screen
 
 The locked app shell now uses equal flexible outer grid tracks around the main content. The header anchors to the top and the footer to the bottom, while the whole `#lockScreen` section—not just its internal safe/form—lands at the viewport's horizontal/vertical center whenever it fits. Intrinsic track minimums allow small/short screens to scroll without clipping. Remove default footer paragraph margins to avoid unnecessary phone overflow. This is static layout only: the section still has no opening transform; animation remains scoped to the safe panel.
+
+## Plain zoom-out, stable dimensions, taller safe
+
+Latest direction removes the opening hinge/perspective animation completely. Only the safe panel has a 600ms uniform 1→.9 scale and fade, centered on itself; `#lockScreen` still has no animation or transform. Returning to the locked page is now immediate, with no settle animation. Keep the independently requested manager zoom-in, dial typing interaction and field controls.
+
+Reserve a taller safe (up to 660px on desktop/phones, 600px on tablets), with viewport-relative caps so short screens do not acquire unnecessary empty height. Capture the form card's height alongside the safe bounds before clearing transient feedback; hold both during exit so hiding status text cannot resize/recenter the visible form card. Child animations/transitions are disabled only during the safe's exit. No secret snapshot or clone is introduced. Continue to clear password values before presentation, keep outgoing controls inert/aria-hidden and cancel immediately on lock, keyboard, resize or reduced motion.
+
+New regression checks sample start/mid/end matrices and layout bounds: uniform scaling, zero rotation/perspective, fixed panel/form dimensions, unchanged center, taller desktop safe and no return animation.

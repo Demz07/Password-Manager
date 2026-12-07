@@ -646,15 +646,13 @@ button.lock-state:disabled { opacity: .5; cursor: not-allowed; }
 
 /* Open the real, cleared safe page; bring the manager forward behind it. */
 #lockScreen.page-opening { display: contents; pointer-events: none; }
-#lockScreen.page-opening .safe-door { position: fixed; left: var(--door-left); top: var(--door-top); width: var(--door-width); height: var(--door-height); margin: 0; z-index: 25; transform-origin: left center; backface-visibility: hidden; pointer-events: none; }
+#lockScreen.page-opening .safe-door { position: fixed; left: var(--door-left); top: var(--door-top); width: var(--door-width); height: var(--door-height); margin: 0; z-index: 25; transform-origin: center center; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-  #lockScreen.page-opening .safe-door { animation: authentication-page-open 760ms cubic-bezier(.4, 0, .2, 1) both; }
+  #lockScreen.page-opening .safe-door { animation: safe-panel-zoom-out 600ms cubic-bezier(.22, 1, .36, 1) both; }
   #vaultScreen.page-entering { transform-origin: 50% 25%; animation: manager-zoom-in 800ms cubic-bezier(.22, 1, .36, 1) both; }
-  #lockScreen.page-returning .safe-door { animation: authentication-page-return 320ms cubic-bezier(.22, 1, .36, 1) both; }
 }
-@keyframes authentication-page-open { 0% { transform: perspective(1800px) rotateY(0) scale(1); opacity: 1; } 40% { transform: perspective(1800px) rotateY(-24deg) scale(.94); opacity: .9; } 100% { transform: perspective(1800px) rotateY(-68deg) scale(.76); opacity: 0; } }
+@keyframes safe-panel-zoom-out { from { transform: scale(1); opacity: 1; } to { transform: scale(.9); opacity: 0; } }
 @keyframes manager-zoom-in { from { transform: translateY(14px) scale(.94); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes authentication-page-return { from { transform: translateY(8px) scale(.985); opacity: .4; } to { transform: none; opacity: 1; } }
 
 /* From Uiverse.io by dovatgabriel - https://uiverse.io/dovatgabriel/polite-wombat-84
    MIT License, Copyright (c) dovatgabriel (Gabriel)
@@ -738,3 +736,10 @@ body[data-state="locked"] .app-shell { display: grid; grid-template-rows: minmax
 body[data-state="locked"] .topbar { align-self: start; }
 body[data-state="locked"] .site-foot { align-self: end; }
 body[data-state="locked"] .site-foot p { margin: 0; }
+
+/* A taller, steady safe: no hinge motion or geometry reflow during exit. */
+.lock-panel.safe-door { min-height: clamp(0px, calc(100svh - 230px), 660px); }
+#lockScreen.page-opening .lock-copy { height: var(--door-copy-height); }
+#lockScreen.page-opening .safe-door * { animation: none !important; transition: none !important; }
+@media (min-width: 640px) and (max-width: 1000px) { .lock-panel.safe-door { min-height: clamp(0px, calc(100svh - 230px), 600px); } }
+@media (max-width: 639px) { .lock-panel.safe-door { min-height: clamp(0px, calc(100svh - 190px), 660px); } }
