@@ -1,3 +1,4 @@
+import { parsePasswordImport, MAX_IMPORT_BYTES } from './password-import.js';
 import { startIntro, skipIntro } from './intro.js';
 import { createSession, seal, open, parseEnvelope, generate, safeUrl, randomInt, MAX_BACKUP_BYTES } from './crypto.js';
 
@@ -9,6 +10,8 @@ let data = null;
 let session = null;
 let expectedRaw = null;
 let pendingImport = null;
+let pendingPasswords = null;
+let passwordImportVersion = 0;
 let epoch = 0;
 let busy = false;
 let failures = 0;
@@ -80,7 +83,8 @@ function showLocked() {
   setDial();
 }
 function clearSecrets() {
-  for (const dialog of document.querySelectorAll('dialog')) dialog.close();
+  resetPasswordImport();
+  for (const dialog of document.querySelectorAll('dialog')) { dialog.classList.add('instant-close'); dialog.close(); }
   for (const status of document.querySelectorAll('.operation-status')) { status.hidden = true; status.textContent = ''; }
   for (const form of document.querySelectorAll('form')) form.reset();
   for (const input of document.querySelectorAll('input, textarea')) {
@@ -225,7 +229,7 @@ async function task(errorId, work) {
   const activeButton = form?.querySelector('button[type="submit"]');
   const originalLabel = activeButton?.textContent;
   const progress = form?.querySelector('.operation-status');
-  const messages = { setupError: 'Creating encrypted vault…', unlockError: 'Decrypting vault…', entryError: 'Encrypting and saving…', settingsError: 'Saving encrypted settings…' };
+  const messages = { setupError: 'Creating encrypted vault…', unlockError: 'Decrypting vault…', entryError: 'Encrypting and saving…', settingsError: 'Saving encrypted settings…', passwordImportError: 'Encrypting imported passwords…' };
   if (activeButton) { activeButton.textContent = messages[errorId] || 'Working…'; activeButton.setAttribute('aria-busy', 'true'); }
   if (progress) { progress.textContent = 'Keep this tab open while this finishes.'; progress.hidden = false; }
   const submitButtons = [...document.querySelectorAll('button[type="submit"]')];
@@ -247,6 +251,7 @@ async function task(errorId, work) {
     submitButtons.forEach(button => { button.disabled = false; });
     if (activeButton) { activeButton.textContent = originalLabel; activeButton.removeAttribute('aria-busy'); }
     if (progress) { progress.hidden = true; progress.textContent = ''; }
+    $('passwordImportSave').disabled = !data || !pendingPasswords?.length;
   }
 }
 function passwordQuality(password) {
@@ -577,6 +582,105 @@ function celebrateCreation(rect) {
   clearTimeout(creationTimer);
   creationTimer = setTimeout(() => { feedback.hidden = true; }, 1000);
 }
+function discardPasswordPreview() {
+  passwordImportVersion++;
+  pendingPasswords = null;
+  $('passwordImportPreview').hidden = true;
+  $('passwordImportList').replaceChildren();
+  $('passwordImportSummary').textContent = '';
+  $('passwordImportCounts').textContent = '';
+  $('passwordImportSave').disabled = true;
+  $('passwordImportPreviewBtn').disabled = false;
+  $('passwordImportFileStatus').hidden = true;
+}
+function resetPasswordImport() {
+  discardPasswordPreview();
+  $('passwordImportForm').reset();
+  $('passwordImportText').value = '';
+  $('passwordImportFile').value = '';
+  error('passwordImportError');
+}
+function uniqueImport(entries) {
+  if (!$('passwordImportSkip').checked) return entries;
+  const signature = entry => JSON.stringify([entry.site, entry.username, entry.password, entry.url, entry.notes]);
+  const seen = new Set(data.entries.map(signature));
+  return entries.filter(entry => {
+    const key = signature(entry);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+function wirePasswordImport() {
+  const dialog = $('passwordImportDialog');
+  $('passwordImportBtn').addEventListener('click', () => { if (!data || busy) return; resetPasswordImport(); dialog.showModal(); });
+  $('passwordImportCancel').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', resetPasswordImport);
+  for (const id of ['passwordImportText', 'passwordImportFormat', 'passwordImportSkip']) $(id).addEventListener('input', () => { discardPasswordPreview(); error('passwordImportError'); });
+  $('passwordImportFile').addEventListener('change', async event => {
+    discardPasswordPreview();
+    error('passwordImportError');
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const token = epoch, version = passwordImportVersion;
+    $('passwordImportText').value = '';
+    $('passwordImportPreviewBtn').disabled = true;
+    $('passwordImportFileStatus').hidden = false;
+    try {
+      if (file.size > MAX_IMPORT_BYTES) throw new Error('Choose an import no larger than 2 MiB.');
+      const text = await file.text();
+      if (token !== epoch || version !== passwordImportVersion || !data || !dialog.open) return;
+      if (/\.json$/i.test(file.name)) $('passwordImportFormat').value = 'json';
+      else if (/\.csv$/i.test(file.name)) $('passwordImportFormat').value = 'csv';
+      else if (/\.txt$/i.test(file.name)) $('passwordImportFormat').value = 'list';
+      $('passwordImportText').value = text;
+    } catch (err) {
+      if (token === epoch && version === passwordImportVersion && data && dialog.open) error('passwordImportError', err.message);
+    } finally {
+      if (token === epoch && version === passwordImportVersion && data && dialog.open) {
+        $('passwordImportPreviewBtn').disabled = false;
+        $('passwordImportFileStatus').hidden = true;
+      }
+    }
+  });
+  $('passwordImportPreviewBtn').addEventListener('click', () => {
+    discardPasswordPreview();
+    error('passwordImportError');
+    if (!data) return;
+    try {
+      const parsed = parsePasswordImport($('passwordImportText').value, $('passwordImportFormat').value);
+      const entries = uniqueImport(parsed);
+      if (entries.length + data.entries.length > 2000) throw new Error('This import would exceed the 2,000-entry vault limit.');
+      pendingPasswords = entries;
+      $('passwordImportSummary').textContent = `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} ready to import`;
+      $('passwordImportCounts').textContent = `${parsed.length - entries.length} exact duplicates skipped. Showing up to 10 entries. Passwords are masked; import adds entries without replacing existing ones.`;
+      for (const entry of entries.slice(0, 10)) {
+        const row = node('li', 'import-preview-row');
+        row.append(node('strong', '', entry.site), node('span', '', entry.username || 'No username'), node('code', '', '••••••••••••'));
+        $('passwordImportList').append(row);
+      }
+      $('passwordImportPreview').hidden = false;
+      $('passwordImportSave').disabled = !entries.length;
+      $('passwordImportSummary').focus();
+    } catch (err) { error('passwordImportError', err.message); }
+  });
+  $('passwordImportForm').addEventListener('submit', event => {
+    event.preventDefault();
+    task('passwordImportError', async () => {
+      error('passwordImportError');
+      if (!data || !pendingPasswords?.length) throw new Error('Preview the import before saving.');
+      const entries = uniqueImport(pendingPasswords);
+      if (!entries.length) throw new Error('All entries are already in this vault.');
+      if (entries.length + data.entries.length > 2000) throw new Error('This import would exceed the 2,000-entry vault limit.');
+      const next = structuredClone(data);
+      next.entries.push(...entries);
+      await commit(next);
+      dialog.close();
+      toast(`${entries.length} ${entries.length === 1 ? 'password' : 'passwords'} imported and encrypted.`);
+    });
+  });
+}
 function focusMasterPassword(pointer) {
   const input = !$('unlockForm').hidden ? $('unlockPassword') : !$('setupForm').hidden ? $('setupPassword') : null;
   if (!input || data) return;
@@ -594,9 +698,13 @@ function wire() {
     status.hidden = true;
     form.append(status);
   }
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('beforetoggle', event => { if (event.newState === 'open') dialog.classList.remove('instant-close'); });
+  }
+  wirePasswordImport();
   // Associate summary errors with their fields; keep passwords out of validation messages.
-  for (const [formId, errorId] of [['setupForm', 'setupError'], ['unlockForm', 'unlockError'], ['entryForm', 'entryError'], ['settingsForm', 'settingsError']]) {
-    for (const input of $(formId).querySelectorAll('input:not([type="hidden"]), textarea, select')) input.setAttribute('aria-describedby', errorId);
+  for (const [formId, errorId] of [['setupForm', 'setupError'], ['unlockForm', 'unlockError'], ['entryForm', 'entryError'], ['settingsForm', 'settingsError'], ['passwordImportForm', 'passwordImportError']]) {
+    for (const input of $(formId).querySelectorAll('input:not([type="hidden"]), textarea, select')) input.setAttribute('aria-describedby', `${input.getAttribute('aria-describedby') || ''} ${errorId}`.trim());
   }
   document.addEventListener('toggle', event => {
     if (!event.target.matches('.entry-more') || !event.target.open) return;

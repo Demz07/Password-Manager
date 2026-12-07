@@ -179,6 +179,7 @@
           <div class="side-actions">
             <button id="newEntryBtn" class="btn btn-primary btn-block" type="button">Add entry</button>
             <button id="generatorBtn" class="btn btn-ghost btn-block" type="button">Password generator</button>
+            <button id="passwordImportBtn" class="btn btn-ghost btn-block" type="button">Import passwords</button>
             <button id="exportBtn" class="btn btn-ghost btn-block" type="button">Export encrypted backup</button>
             <button id="settingsBtn" class="btn btn-ghost btn-block" type="button">Vault settings</button>
           </div>
@@ -249,6 +250,36 @@
         <button class="btn btn-ghost" type="button" id="entryCancelBtn">Cancel</button>
         <button class="btn btn-primary" type="submit" id="entrySaveBtn">Save entry</button>
       </div>
+    </form>
+  </dialog>
+
+  <!-- Plaintext imports are staged in memory only, then encrypted before saving. -->
+  <dialog id="passwordImportDialog" aria-labelledby="passwordImportTitle">
+    <form id="passwordImportForm" novalidate>
+      <h2 id="passwordImportTitle" tabindex="-1" autofocus>Import passwords</h2>
+      <p class="form-note">Add one entry or a list to this vault. Existing entries stay intact. Review first; nothing is saved until you confirm.</p>
+      <p class="import-warning">CSV, JSON and text exports are <strong>not encrypted</strong>. Use a trusted device and remove the original export when finished. This app cannot delete it for you.</p>
+      <label class="field"><span>Format</span><select id="passwordImportFormat">
+        <option value="csv">CSV — one row per login</option>
+        <option value="json">JSON — one object or a list</option>
+        <option value="list">Password list — one password per line</option>
+      </select></label>
+      <details class="import-format-help"><summary>Format examples</summary>
+        <p>CSV: first line <code>site,username,password,url,notes</code>. Only site and password are required columns. Browser-export headers name, url, username, password are also supported. Quote values containing commas or newlines.</p>
+        <p>JSON: <code>{"site":"Example","username":"me","password":"your-password"}</code>, or a list of those objects in square brackets. Optional fields: url, notes.</p>
+        <p>A password list accepts one password per line, including a single password. Entries get temporary names such as Imported password 1; edit them after import. Spaces inside passwords are preserved.</p>
+      </details>
+      <label class="field"><span>Choose a file <em>(optional, up to 2 MiB)</em></span><input id="passwordImportFile" type="file" accept=".csv,.json,.txt,text/csv,text/plain,application/json"></label>
+      <p id="passwordImportFileStatus" class="hint" role="status" hidden>Reading selected file…</p>
+      <label class="field"><span>Or paste your entries</span><textarea id="passwordImportText" rows="5" maxlength="2097152" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="passwordImportNote"></textarea></label>
+      <p id="passwordImportNote" class="hint">Pasted text is visible here. Passwords are masked in the preview. Up to 2,000 entries total in the vault.</p>
+      <label class="check"><input id="passwordImportSkip" type="checkbox" checked><span>Skip exact duplicates</span></label>
+      <button id="passwordImportPreviewBtn" class="btn btn-ghost" type="button">Preview import</button>
+      <section id="passwordImportPreview" class="import-preview" aria-labelledby="passwordImportSummary" hidden>
+        <h3 id="passwordImportSummary" tabindex="-1"></h3><p id="passwordImportCounts" class="hint"></p><ul id="passwordImportList"></ul>
+      </section>
+      <p id="passwordImportError" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button id="passwordImportCancel" class="btn btn-ghost" type="button">Cancel</button><button id="passwordImportSave" class="btn btn-primary" type="submit" disabled>Import &amp; encrypt</button></div>
     </form>
   </dialog>
 

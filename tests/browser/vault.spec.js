@@ -717,3 +717,156 @@ test('taller safe zooms in on unlock without rotation or layout resizing', async
   await expect(page.locator('.safe-door')).toHaveCSS('animation-name', 'none');
   await expect(page.locator('#lockScreen')).toBeVisible();
 });
+
+test('single and list password imports preview masked entries, append encrypted data and skip exact duplicates', async ({ page }) => {
+  await create(page);
+  await add(page, 'Existing login');
+  await page.locator('#passwordImportBtn').click();
+  await page.locator('#passwordImportFormat').selectOption('json');
+  const input = JSON.stringify({ site: '<img src=x onerror=alert(1)>', username: 'imported-user', password: 'Only-synthetic-import!956' });
+  const previous = await raw(page);
+  await page.locator('#passwordImportText').fill(input);
+  await expect(page.locator('#passwordImportSave')).toBeDisabled();
+  await page.locator('#passwordImportPreviewBtn').click();
+  await expect(page.locator('#passwordImportSummary')).toHaveText('1 entry ready to import');
+  await expect(page.locator('#passwordImportPreview')).not.toContainText('Only-synthetic-import!956');
+  await expect(page.locator('#passwordImportPreview img')).toHaveCount(0);
+  expect(await raw(page)).toBe(previous);
+  await page.locator('#passwordImportSave').click();
+  await expect(page.locator('#passwordImportDialog')).toBeHidden();
+  await expect(page.locator('#entryList .entry')).toHaveCount(2);
+  expect(await raw(page)).not.toContain('Only-synthetic-import!956');
+  await expect(page.locator('#passwordImportText')).toHaveValue('');
+  await page.locator('#passwordImportBtn').click();
+  await page.locator('#passwordImportFormat').selectOption('json');
+  await page.locator('#passwordImportText').fill(input);
+  await page.locator('#passwordImportPreviewBtn').click();
+  await expect(page.locator('#passwordImportSummary')).toHaveText('0 entries ready to import');
+  await expect(page.locator('#passwordImportSave')).toBeDisabled();
+  await page.locator('#passwordImportFormat').selectOption('list');
+  await page.locator('#passwordImportText').fill('one synthetic password\nsecond synthetic password');
+  await expect(page.locator('#passwordImportPreview')).toBeHidden();
+  await page.locator('#passwordImportPreviewBtn').click();
+  await expect(page.locator('#passwordImportSummary')).toHaveText('2 entries ready to import');
+  await page.locator('#passwordImportSave').click();
+  await expect(page.locator('#passwordImportDialog')).toBeHidden();
+  await expect(page.locator('#entryList .entry')).toHaveCount(4);
+  await page.locator('#lockState').click();
+  await unlock(page);
+  await expect(page.locator('#entryList .entry')).toHaveCount(4);
+});
+
+test('CSV file imports validate all records and failed storage never partially adds passwords', async ({ page }) => {
+  await create(page);
+  await page.locator('#passwordImportBtn').click();
+  await page.locator('#passwordImportFile').setInputFiles({ name: 'synthetic.csv', mimeType: 'text/csv', buffer: Buffer.from('name,url,username,password\nFile login,https://example.com,me,"comma,synthetic"') });
+  await expect(page.locator('#passwordImportText')).toHaveValue(/File login/);
+  await page.locator('#passwordImportPreviewBtn').click();
+  await expect(page.locator('#passwordImportSummary')).toContainText('1 entry');
+  const previous = await raw(page);
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('denied', 'QuotaExceededError'); }; });
+  await page.locator('#passwordImportSave').click();
+  await expect(page.locator('#passwordImportError')).toContainText('could not save');
+  expect(await raw(page)).toBe(previous);
+  await expect(page.locator('#entryList .entry')).toHaveCount(0);
+  await expect(page.locator('#passwordImportDialog')).toBeVisible();
+  await page.locator('#passwordImportCancel').click();
+  await expect(page.locator('#passwordImportText')).toHaveValue('');
+  await expect(page.locator('#passwordImportList')).toBeEmpty();
+});
+
+test('import rejects unsafe data and clears pending plaintext immediately on lock', async ({ page }) => {
+  await create(page);
+  await page.locator('#passwordImportBtn').click();
+  await page.locator('#passwordImportFormat').selectOption('json');
+  await page.locator('#passwordImportText').fill(JSON.stringify([{ site: 'Valid', password: secret }, { site: 'Unsafe', password: secret, url: 'javascript:alert(1)' }]));
+  await page.locator('#passwordImportPreviewBtn').click();
+  await expect(page.locator('#passwordImportError')).toContainText('unsafe');
+  await expect(page.locator('#passwordImportSave')).toBeDisabled();
+  await expect(page.locator('#passwordImportError')).not.toContainText(secret);
+  await page.locator('#passwordImportFormat').selectOption('list');
+  await page.locator('#passwordImportText').fill(secret);
+  await page.locator('#passwordImportPreviewBtn').click();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await expect(page.locator('#passwordImportDialog')).toBeHidden();
+  await expect(page.locator('#passwordImportText')).toHaveValue('');
+  await expect(page.locator('#passwordImportSave')).toBeDisabled();
+  await expect(page.locator('#passwordImportList')).toBeEmpty();
+  await expect(page.locator('#vaultScreen')).toBeHidden();
+});
+
+test('import dialog is accessible and responsive, Escape clears text and reduced motion skips modal effects', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await create(page);
+  await page.locator('#passwordImportBtn').click();
+  await expect(page.locator('#passwordImportTitle')).toBeFocused();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect(await page.locator('#passwordImportDialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.locator('#passwordImportText').fill('temporary synthetic input');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#passwordImportText')).toHaveValue('');
+  await expect(page.locator('#passwordImportBtn')).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('#passwordImportBtn').click();
+  await expect(page.locator('#passwordImportDialog')).toHaveCSS('animation-name', 'none');
+  await expect(page.locator('#passwordImportDialog')).toHaveCSS('transition-duration', '0s');
+});
+
+test('late file reads cannot repopulate import plaintext after locking', async ({ page }) => {
+  await create(page);
+  await page.locator('#passwordImportBtn').click();
+  await page.evaluate(() => { File.prototype.text = () => new Promise(resolve => { window.finishImportRead = resolve; }); });
+  await page.locator('#passwordImportFile').setInputFiles({ name: 'synthetic.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic late file') });
+  await expect(page.locator('#passwordImportFileStatus')).toBeVisible();
+  await expect(page.locator('#passwordImportPreviewBtn')).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await page.evaluate(() => window.finishImportRead('synthetic late file'));
+  await expect(page.locator('#passwordImportText')).toHaveValue('');
+  await expect(page.locator('#passwordImportDialog')).toBeHidden();
+  await expect(page.locator('#passwordImportSave')).toBeDisabled();
+});
+
+test('all main modals have consistent pointer entrances and exits while security closes stay immediate', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await create(page);
+  for (const [button, dialog] of [['newEntryBtn', 'entryDialog'], ['generatorBtn', 'generatorDialog'], ['settingsBtn', 'settingsDialog'], ['passwordImportBtn', 'passwordImportDialog'], ['helpBtn', 'helpDialog']]) {
+    await page.locator(`#${button}`).click();
+    const modal = page.locator(`#${dialog}`);
+    await expect(modal).toHaveCSS('animation-name', 'dialog-enter');
+    await expect(modal).toHaveCSS('transform', 'none');
+    await expect(modal).toHaveCSS('transition-behavior', /allow-discrete/);
+    await modal.evaluate(el => el.close());
+    await expect.poll(() => modal.evaluate(el => el.getAnimations().some(animation => animation.transitionProperty === 'display'))).toBe(true);
+    await expect(modal).toBeHidden();
+  }
+  await page.locator('#passwordImportBtn').click();
+  await page.locator('#passwordImportText').fill('synthetic only sensitive input');
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await expect(page.locator('#passwordImportDialog')).toHaveClass(/instant-close/);
+  await expect(page.locator('#passwordImportDialog')).toHaveCSS('transition-duration', '0s');
+  await expect(page.locator('#passwordImportDialog')).toBeHidden();
+  await expect(page.locator('#passwordImportText')).toHaveValue('');
+});
+
+test('locking during import encryption preserves existing ciphertext and clears the staging dialog', async ({ page }) => {
+  await create(page);
+  const previous = await raw(page);
+  await page.locator('#passwordImportBtn').click();
+  await page.locator('#passwordImportFormat').selectOption('list');
+  await page.locator('#passwordImportText').fill('synthetic in-flight import password');
+  await page.locator('#passwordImportPreviewBtn').click();
+  await page.evaluate(() => {
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    crypto.subtle.encrypt = async (...args) => { await new Promise(resolve => setTimeout(resolve, 350)); return encrypt(...args); };
+  });
+  await page.locator('#passwordImportSave').click();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await page.waitForTimeout(600);
+  expect(await raw(page)).toBe(previous);
+  await expect(page.locator('#vaultScreen')).toBeHidden();
+  await expect(page.locator('#passwordImportDialog')).toBeHidden();
+  await expect(page.locator('#passwordImportText')).toHaveValue('');
+  await expect(page.locator('#passwordImportSave')).toBeDisabled();
+  await unlock(page);
+  await expect(page.locator('#entryList .entry')).toHaveCount(0);
+});

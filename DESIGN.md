@@ -152,3 +152,11 @@ New regression checks sample start/mid/end matrices and layout bounds: uniform s
 ## Unlock zoom-in on both layers
 
 Latest refinement reverses the safe panel's exit scaling: 1→1.06 over the existing 600ms fade, centered and uniform, without rotation/perspective or layout resizing. The incoming manager keeps its .94→1 zoom-in. Preserve the taller responsive safe, fixed panel/form geometry, immediate password clearing, inert outgoing controls and cancellation/reduced-motion behavior. This supersedes the preceding zoom-out direction only.
+
+## Single/list password import and modal continuity
+
+Add a distinct sidebar Import passwords action, never repurpose encrypted-backup restore. Use the existing silver modal/form components, labeled CSV/JSON/list selection, local file input or textarea, concise examples and a plaintext-file warning. Stage in memory, preview only site/username plus fixed password bullets (up to ten rows/counts), then explicitly confirm encrypted append. Default exact-duplicate skipping; source/format changes invalidate the preview. Preserve all existing entries, enforce byte/entry/field/URL/schema bounds, use fresh IDs, and reuse transactional encryption. File readiness gets genuine status/disabled preview, versioned reads prevent late callbacks from restoring cleared secrets, and close/lock clear all staging. Never include sensitive input in error messages.
+
+Smooth transitions use the already coordinated title/authentication/manager motion and common modal entrances, tightened from .92 to .98 scale to reduce visual bulk. Add 180ms discrete modal close transitions with opacity/transform as progressive enhancement, not a JS timer that delays security work. All dialogs get consistent pointer opening/closing, keyboard/reduced-motion paths remain immediate. Security closes add instant-close before closing, bypassing exit effects and clearing plaintext synchronously; beforetoggle resets that class on reopening. Preview appears with a short transform/opacity entrance. No screenshots/clones of private content.
+
+Regression scope: quoted CSV edge cases, one/list JSON, whitespace-preserving line lists, bounds, malicious URLs, XSS-safe masked preview, append/dedup/reload, denied-storage rollback, close/lock cleanup, delayed-file races, mobile/axe, and all primary modal entrance/exit behavior.
